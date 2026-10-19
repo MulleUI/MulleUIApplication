@@ -1,7 +1,5 @@
 # MulleUIApplication
 
-Part of [MulleUI](https://github.com/MulleUI) — UIKit-shaped modular GUI libraries for mulle-objc.
-
 #### Part of [MulleUI](https://github.com/MulleUI) — UIKit-shaped modular GUI libraries for mulle-objc.
 
 This library lays the ground work for window and event handling. It isn't tied
@@ -100,22 +98,62 @@ mulle-sde craft
 
 ## Add
 
-Use [mulle-sde](//github.com/mulle-sde) to add MulleUIApplication to your project:
+
+
+
+
+### Add MulleUIApplication as a cmake subproject
+
+In your code include its header:
+
+``` c
+#include <MulleUIApplication/MulleUIApplication.h>
+```
+
+Add MulleUIApplication and its dependencies to your `CMakeLists.txt` with
+[FetchContent](https://cmake.org/cmake/help/latest/module/FetchContent.html):
+
+``` cmake
+include( FetchContent)
+
+include_directories( SYSTEM "${CMAKE_BINARY_DIR}/include")
+
+set( MULLEOBJCTIMEFOUNDATION_TAG "master" CACHE STRING "branch or tag to fetch MulleObjCTimeFoundation from")
+
+FetchContent_Declare( MULLEOBJCTIMEFOUNDATION
+   GIT_REPOSITORY https://github.com/MulleFoundation/MulleObjCTimeFoundation.git
+   GIT_TAG        "${MULLEOBJCTIMEFOUNDATION_TAG}")
+FetchContent_MakeAvailable( MULLEOBJCTIMEFOUNDATION)
+
+set( MULLEUIBASE_TAG "master" CACHE STRING "branch or tag to fetch MulleUIBase from")
+
+FetchContent_Declare( MULLEUIBASE
+   GIT_REPOSITORY https://github.com/MulleUI/MulleUIBase.git
+   GIT_TAG        "${MULLEUIBASE_TAG}")
+FetchContent_MakeAvailable( MULLEUIBASE)
+
+set( MULLE__OBJC__TOOLS_TAG "master" CACHE STRING "branch or tag to fetch mulle-objc-tools from")
+
+FetchContent_Declare( MULLE__OBJC__TOOLS
+   GIT_REPOSITORY https://github.com/mulle-objc/mulle-objc-tools.git
+   GIT_TAG        "${MULLE__OBJC__TOOLS_TAG}")
+FetchContent_MakeAvailable( MULLE__OBJC__TOOLS)
+
+set( MULLEUIAPPLICATION_TAG "master" CACHE STRING "branch or tag to fetch MulleUIApplication from")
+
+FetchContent_Declare( MULLEUIAPPLICATION
+   GIT_REPOSITORY https://github.com/MulleUI/MulleUIApplication.git
+   GIT_TAG        "${MULLEUIAPPLICATION_TAG}")
+FetchContent_MakeAvailable( MULLEUIAPPLICATION)
+
+target_link_libraries( ${PROJECT_NAME} PUBLIC MulleUIApplication)
+```
+
+Or add to your mulle-sde project with:
 
 ``` sh
 mulle-sde add github:MulleUI/MulleUIApplication
 ```
-
-To only add the sources of MulleUIApplication with dependency
-sources use [clib](https://github.com/clibs/clib):
-
-
-``` sh
-clib install --out src/MulleUI MulleUI/MulleUIApplication
-```
-
-Add `-isystem src/MulleUI` to your `CFLAGS` and compile all the sources that were downloaded with your project.
-
 
 ## Install
 
