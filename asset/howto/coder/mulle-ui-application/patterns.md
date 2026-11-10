@@ -17,6 +17,26 @@ return( [app runApp]);
 - `demo/src/main-application-subclass.m` — override `+sharedInstance` for subclass.
 - `test/30-window/add-remove.m` — minimal add/remove/terminate contract.
 
+## Veto a window close
+
+`UIApplication` drops a window when `-[UIWindow shouldClose]` says so, which
+happens when the OS window has a pending close request. The window's
+`UIWindowDelegate` (see `UIWindowTypes.h`) gets to refuse:
+
+```objc
+- (BOOL) windowShouldClose:(id <UIWindow>) window
+{
+   return( [self documentIsSaved]);
+}
+```
+
+- Return `NO` and the request is withdrawn from the OS window: the window stays
+  open and the delegate is not asked again until the user asks again.
+- Implemented in `UIPureWindow`; a `UIWindow` subclass inherits it.
+- raylib windows (`RCoreOSWindow` in MulleRCore) are their own `UIWindow`, keep
+their own `-shouldClose` and have no `UIWindowDelegate`: they always close.
+- All messages of the protocol are optional.
+
 ## Queue work onto the main thread with `NSInvocation`
 
 ```objc

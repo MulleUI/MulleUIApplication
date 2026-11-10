@@ -314,6 +314,25 @@ char  *UIWindowDisplayBitsUTF8String( NSUInteger displayBits);
 @end
 
 
+//
+// The window's owner (the NSWindowDelegate of this toolkit). All messages are
+// optional: a delegate that implements none of them accepts every close.
+//
+@protocol UIWindowDelegate
+
+//
+// Asked when the OS (close button, window menu, Alt+F4) or -[requestClose]
+// asks the window to close. Return NO to refuse: the pending request is taken
+// back from the OS window, so it is not asked again until the user asks
+// again, and the window stays open and usable.
+//
+// Called on the main thread, at most once per close request.
+//
+- (BOOL) windowShouldClose:(id <UIWindow>) window;
+
+@end
+
+
 struct UIOSWindowInfo
 {
    struct CGWindowInfo    base;
@@ -521,6 +540,8 @@ typedef struct
 // this is threadsafe, for OpenGL will give enum for OpenGL3, OpenGL ES etc.
 - (NSUInteger) backend                          MULLE_OBJC_THREADSAFE_METHOD;
 
+- (BOOL) haveGraphicsContext;
+
 // return self
 - (id <UIOSWindow>) OSWindow;
 
@@ -552,10 +573,22 @@ typedef struct
 // Implemented as a category in MulleUIOS, where the CG classes are visible.
 // Returns Nil to let the window layer fall back to its class default.
 //
+@optional
 - (Class) osGraphicsContextClass;
+@required
 
 - (void) os_requestClose                          MULLE_OBJC_THREADSAFE_METHOD;
 - (BOOL) os_windowShouldClose                     MULLE_OBJC_THREADSAFE_METHOD;
+
+//
+// Take back a pending close request, so the window stays open (used by the
+// close veto in UIPureWindow). Optional: a backend that cannot revoke a
+// close leaves the request standing and its owner has to cope with being
+// asked again.
+//
+@optional
+- (void) os_cancelClose                            MULLE_OBJC_THREADSAFE_METHOD;
+@required
 
 - (void) os_show                                  MULLE_UI_MAIN_THREAD_ONLY;
 - (void) os_hide                                  MULLE_UI_MAIN_THREAD_ONLY;
@@ -677,6 +710,13 @@ typedef NS_OPTIONS( NSUInteger, UIGraphicsContextState)
 - (id) acquireRenderedFramebuffer        MULLE_OBJC_THREADSAFE_METHOD;
 - (BOOL) recycleAcquiredRenderedFramebuffer:(id) layer    MULLE_OBJC_THREADSAFE_METHOD;
 
+//
+// Same-thread variants for retained-on-main-thread pipelines, where render
+// and refresh run on the context's active thread.
+//
+- (id) repossessDrawnFramebuffer;
+- (void) recycleRenderedFramebuffer:(id) framebuffer;
+
 //- (id) shareImage:(id) framebufferImage
 //      withContext:(id <UIGraphicsContext>) context;
 
@@ -708,6 +748,11 @@ typedef NS_OPTIONS( NSUInteger, UIGraphicsContextState)
 
 - (id <UIImage>) imageWithFramebuffer:(id <UIFramebuffer>) layer
                        nameUTF8String:(char *) nameUTF8String;
+
+// read the contents of a framebuffer as a bitmap copy, the framebuffer
+// must have been created by this context (or share its GPU texture)
+- (struct CGBitmap) RGBABytesBitmapOfFramebuffer:(id <UIFramebuffer>) framebuffer
+                                       allocator:(struct mulle_allocator *) allocator;
 
 // support for some demos
 - (CGPoint) mouseLocation             MULLE_OBJC_THREADSAFE_METHOD;

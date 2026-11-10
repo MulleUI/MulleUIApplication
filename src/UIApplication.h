@@ -130,9 +130,28 @@
 //
 // UIGamepad:
 //
-// Note that gamepads can be unplugged and swapped, so a gamepadAtIndex: can
-// return nil. We don't keep the joystick stable, but we could...
+// Gamepads live in a stable slot array. A gamepad is matched by object and
+// osIndex (not by its GUID, which is a product id, so two identical pads get
+// two slots). When a gamepad is unplugged its slot becomes a hole; the
+// remaining gamepads keep their indices. A newly plugged gamepad reuses the
+// first hole, so the array does not grow without bound. A gamepad that keeps
+// its osIndex across unplug/replug reclaims its old slot.
 //
+// Enumerate with:
+//
+//    n = [app numberOfGamepadSlots];
+//    for( i = 0; i < n; i++)
+//    {
+//       gamepad = [app gamepadAtIndex:i];
+//       if( ! gamepad)      // hole, pad was unplugged
+//          continue;
+//       ...
+//    }
+//
+- (NSUInteger) numberOfGamepads            MULLE_OBJC_THREADSAFE_METHOD;
+- (NSUInteger) numberOfGamepadSlots        MULLE_OBJC_THREADSAFE_METHOD;
+
+// returns nil, if the slot is empty (unplugged or never used), threadSafe
 - (id <UIGamepad>) gamepadAtIndex:(NSUInteger) i MULLE_OBJC_THREADSAFE_METHOD;
 
 

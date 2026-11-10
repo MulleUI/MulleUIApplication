@@ -278,4 +278,10 @@
 {
 }
 
+
+- (void) os_cancelClose
+{
+   [_OSWindow os_cancelClose];
+}
+
 @end

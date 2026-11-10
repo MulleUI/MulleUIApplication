@@ -64,6 +64,14 @@
 
 - (id <UIResponder>) nextResponder;
 
+//
+// Key equivalents are shortcuts (Ctrl+Z, Ctrl+S). Unlike -keyDown: they are
+// not tied to the focus: the window offers the key to the view hierarchy
+// before it is dispatched to the first responder. A responder opts in by
+// returning YES for the keys it handles, the default is NO.
+//
+- (BOOL) performKeyEquivalent:(UIKeyboardEvent *) event;   // default: NO
+
 // default will query for implementations of one of the mouseDragged:
 // methods
 - (BOOL) isMouseMotionEnabled;

@@ -7,22 +7,19 @@
 #endif
 
 
-@interface MyApplication : UIApplication <MulleObjCSingleton>
+//
+// A subclass of UIApplication is a singleton by inheritance: the mixin is
+// adopted once in the hierarchy, by UIApplication, and +sharedInstance is
+// inherited with it (it creates the instance for whoever receives it).
+// Declaring <MulleObjCSingleton> again would put a second copy of the mixin's
+// methods into the class chain and the runtime refuses that; it is also what
+// broke the teardown in AppKit's NSApplication, see
+// AppKit/BUGREPORT-singleton-subclass-teardown.md.
+//
+@interface MyApplication : UIApplication
 @end
 
 @implementation MyApplication
-
-// need this otherwise [UIApplication sharedInstance] code will
-// get the wrong Application object
-+ (instancetype) sharedInstance
-{
-   if( ! UIApp)
-      UIApp = [super sharedInstance];
-
-   assert( [UIApp isKindOfClass:[MyApplication class]]);
-   return( (MyApplication *) UIApp);
-}
-
 @end 
 
 

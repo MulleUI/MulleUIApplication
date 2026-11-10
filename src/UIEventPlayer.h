@@ -58,6 +58,7 @@ typedef NS_ENUM( NSUInteger, UIEventPlayerStopAction)
    mulle_absolutetime_t       _lastMouseButtonPressTime;
    NSUInteger                 _mouseButtonClickCount;
    CGPoint                    _lastMouseButtonPressLocation;
+   CGPoint                    _lastMouseLocation;        // for unicode events
 }
 
 @property( assign) NSUInteger   debuggingFlags     MULLE_OBJC_THREADSAFE_PROPERTY;

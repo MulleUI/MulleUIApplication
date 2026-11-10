@@ -534,8 +534,66 @@ typedef NS_OPTIONS( NSUInteger, UIEventKeyModifier)
    UIEventKeyModifierAlt      = 0x0004,
    UIEventKeyModifierSuper    = 0x0008,
    UIEventKeyModifierCapsLock = 0x0010,
-   UIEventKeyModifierNumLock  = 0x0020
+   UIEventKeyModifierNumLock  = 0x0020,
+
+   //
+   // No OS delivers this bit. It stands for "the command key of this
+   // platform": a shortcut is declared once as Primary+Z and runs as Ctrl+Z
+   // on Windows and Linux, as Command+Z on Apple. Shortcuts are compared in
+   // this form (see UIEventKeyModifiersNormalized), so nothing declares a
+   // Super or Control mask directly unless it really means that key.
+   //
+   UIEventKeyModifierPrimary  = 0x2000
 };
+
+
+// which key is the platform command key. Override the define to change it
+#if ! defined( UIEVENT_KEY_MODIFIER_PLATFORM_PRIMARY)
+# if defined( __APPLE__)
+#  define UIEVENT_KEY_MODIFIER_PLATFORM_PRIMARY   UIEventKeyModifierSuper
+# else
+#  define UIEVENT_KEY_MODIFIER_PLATFORM_PRIMARY   UIEventKeyModifierControl
+# endif
+#endif
+
+
+// only what makes up a shortcut: no caps lock, no num lock
+#define UIEVENT_KEY_MODIFIER_SHORTCUT_MASK                                     \
+   (UIEventKeyModifierShift | UIEventKeyModifierControl |                      \
+    UIEventKeyModifierAlt | UIEventKeyModifierSuper | UIEventKeyModifierPrimary)
+
+
+//
+// The form shortcuts are declared and compared in: the platform command bit
+// becomes the virtual Primary bit and the lock keys are dropped, so a shortcut
+// does not depend on whether caps lock happens to be on.
+//
+static inline NSUInteger   UIEventKeyModifiersNormalized( NSUInteger modifiers)
+{
+   modifiers &= UIEVENT_KEY_MODIFIER_SHORTCUT_MASK;
+
+   if( modifiers & UIEVENT_KEY_MODIFIER_PLATFORM_PRIMARY)
+   {
+      modifiers &= ~UIEVENT_KEY_MODIFIER_PLATFORM_PRIMARY;
+      modifiers |= UIEventKeyModifierPrimary;
+   }
+   return( modifiers);
+}
+
+
+//
+// Back to the bits an OS event carries, for matching raw events or feeding a
+// backend.
+//
+static inline NSUInteger   UIEventKeyModifiersResolved( NSUInteger modifiers)
+{
+   if( modifiers & UIEventKeyModifierPrimary)
+   {
+      modifiers &= ~UIEventKeyModifierPrimary;
+      modifiers |= UIEVENT_KEY_MODIFIER_PLATFORM_PRIMARY;
+   }
+   return( modifiers);
+}
 
 
 static inline char   *_UIEventKeyModifierUTF8String( NSUInteger modifier)
@@ -560,6 +618,31 @@ static inline char   *UIEventKeyModifierUTF8String( NSUInteger modifier)
    s = _UIEventKeyModifierUTF8String( modifier);
    return( s ? s : "???");
 }
+
+
+//
+// The name a modifier has in a shortcut label. The function pointer is the
+// seam for localization: a host that wants "Strg" instead of "Ctrl" assigns
+// its own function here. While it is NULL (the default) the platform
+// convention is used, which is a glyph on Apple.
+//
+MULLE_UI_APPLICATION_GLOBAL
+char   *(*UIEventKeyModifierNameFunction)( NSUInteger modifier);
+
+MULLE_UI_APPLICATION_GLOBAL
+char   *UIEventKeyModifierNameUTF8String( NSUInteger modifier);
+
+
+//
+// Builds the label of a shortcut into buf, e.g. "Ctrl+Shift+Z" or, on Apple
+// where that is the convention, "⌘⇧Z". This is what a menu item draws on the
+// right of its title. Returns buf, so it can be used inline.
+//
+MULLE_UI_APPLICATION_GLOBAL
+char   *UIEventKeyEquivalentUTF8String( char *buf,
+                                        size_t len,
+                                        NSUInteger key,
+                                        NSUInteger modifiers);
 
 
 

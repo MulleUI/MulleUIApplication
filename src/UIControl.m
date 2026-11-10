@@ -299,12 +299,20 @@ static void   setStateBit( UIControl *self, UIControlState bit, BOOL flag)
 
    assert( [self isEnabled]);
 
-   // fire C callback if we have it
+   //
+   // Fire the C callback if we have it. A callback that returns nil has taken
+   // the event and nothing else may see it. A caller with no event to offer at
+   // all is not the same thing: the menus ask for the dismissal through
+   // target/action when the pointer leaves them and have no event to pass, so
+   // the absence of an event must not stop the dispatch here.
+   //
    click = [self click];
    if( click)
+   {
       event = (*click)( self, event);
-   if( ! event)
-      return( event);
+      if( ! event)
+         return( event);
+   }
 
    // do target/action mechanism
    sel = [self action];
@@ -323,7 +331,9 @@ static void   setStateBit( UIControl *self, UIControlState bit, BOOL flag)
       // make this an action event, if no target is specified
       // this becomes something like: - (IBAction) doStuff:(id) for the nil
       // receiver
-      inputState = [event inputState];
+      memset( &inputState, 0, sizeof( inputState));
+      if( event)
+         inputState = [event inputState];
       event      = [[[UIActionEvent alloc] initWithInputState:&inputState
                                                        action:sel 
                                                        sender:self] autorelease];
@@ -488,12 +498,22 @@ static void   setStateBit( UIControl *self, UIControlState bit, BOOL flag)
 
 
 
-// we swallow those I guess
+//
+// A control consumes no key by itself, so it must not swallow one either.
+// Returning nil ends the walk up the responder chain (-handleEvent:), which
+// makes a focused control a dead end: nothing above it sees the key, not the
+// superview and not window wide handling (`UIPureWindow -acceptKeyboardEvent:`
+// for Tab, `MulleMenu` for Escape). Since a control keeps the focus a click
+// gives it, that dead end is permanent until something else is clicked.
+//
+// Subclasses that do use a key (UIButton clicks on Space and Return) return
+// nil for exactly that key and pass the rest on the same way.
+//
 - (UIInputEvent *) keyUp:(UIKeyboardEvent *) event
 {
    UIControlEventLog( event, "%#@", event);
 
-   return( nil);
+   return( event);
 }
 
 
@@ -501,7 +521,7 @@ static void   setStateBit( UIControl *self, UIControlState bit, BOOL flag)
 {
    UIControlEventLog( event, "%#@", event);
 
-   return( nil);
+   return( event);
 }
 
 

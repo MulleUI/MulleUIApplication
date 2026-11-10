@@ -52,13 +52,14 @@ typedef NS_ENUM( NSUInteger, UIScriptedEventType)
    UIScriptedEventTypeMouseUp,
    UIScriptedEventTypeKeyDown,
    UIScriptedEventTypeKeyUp,
+   UIScriptedEventTypeUnicode,
    UIScriptedEventTypeTerminate,
    UIScriptedEventTypeCloseButton
 };
 
 
 // Table defined in .m file
-static NS_ENUM_TABLE( UIScriptedEventType, 7);
+static NS_ENUM_TABLE( UIScriptedEventType, 8);
 
 
 // Private enum for modifier shortcuts in scripts
@@ -185,6 +186,15 @@ struct UIScriptedEvent
          NSUInteger   scancode;
          NSUInteger   mods;
       } keyboard;
+
+      // text/length are only used while parsing, a scripted unicode event
+      // ends up as one event per UTF-32 character in the array
+      struct
+      {
+         char         *text;
+         NSUInteger   length;
+         NSUInteger   character;
+      } unicode;
    } params;
 };
 
@@ -491,11 +501,159 @@ static NSUInteger   parseModifiers( char *name)
          }
       }
       break;
-      
+
+   // unicode text="Hello"  or  unicode text=Hello
+   //
+   // The text is taken literally, either as a quoted string (single or
+   // double quotes, so that spaces and the other quote are possible) or as
+   // a bare token. Every UTF-32 character of it becomes one UIUnicodeEvent,
+   // the way a keyboard sends characters.
+   case UIScriptedEventTypeUnicode:
+      {
+         char        *q;
+         char        *value;
+         char        quote;
+         char        name[ 64];
+         NSUInteger  length;
+
+         q = p;
+         while( q < lineEnd && isspace( (unsigned char) *q))
+            q++;
+         if( sscanf( q, "%63[^= ]", name) != 1 || strcmp( name, "text"))
+         {
+            mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Expected text= for unicode event: %s\n",
+                           lineNum, q);
+            return( NO);
+         }
+         q += strlen( name);
+         if( q >= lineEnd || *q != '=')
+         {
+            mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Expected text= for unicode event: %s\n",
+                           lineNum, p);
+            return( NO);
+         }
+         q++;
+
+         quote = 0;
+         if( q < lineEnd && (*q == '"' || *q == '\''))
+            quote = *q++;
+
+         value = q;
+         if( quote)
+         {
+            while( q < lineEnd && *q != quote)
+               q++;
+            if( q >= lineEnd)
+            {
+               mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Missing closing %c in unicode event\n",
+                              lineNum, quote);
+               return( NO);
+            }
+         }
+         else
+         {
+            while( q < lineEnd && ! isspace( (unsigned char) *q))
+               q++;
+         }
+
+         length = (NSUInteger) (q - value);
+         if( ! length)
+         {
+            mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Empty text in unicode event\n", lineNum);
+            return( NO);
+         }
+
+         event->params.unicode.text   = value;
+         event->params.unicode.length = length;
+      }
+      break;
+
    default:
       break;
    }
    
+   return( YES);
+}
+
+
+// returns NSUIntegerMax if the bytes are not valid UTF-8
+static NSUInteger   decodeUTF8Character( char **p, char *end)
+{
+   unsigned char   *s;
+   NSUInteger      c;
+   NSUInteger      extra;
+   NSUInteger      i;
+
+   s = (unsigned char *) *p;
+   c = s[ 0];
+   if( c < 0x80)
+   {
+      *p = (char *) s + 1;
+      return( c);
+   }
+
+   if( (c & 0xE0) == 0xC0)
+   {
+      c    &= 0x1F;
+      extra = 1;
+   }
+   else if( (c & 0xF0) == 0xE0)
+   {
+      c    &= 0x0F;
+      extra = 2;
+   }
+   else if( (c & 0xF8) == 0xF0)
+   {
+      c    &= 0x07;
+      extra = 3;
+   }
+   else
+      return( NSUIntegerMax);
+
+   if( (char *) s + extra >= end)
+      return( NSUIntegerMax);
+
+   for( i = 1; i <= extra; i++)
+   {
+      if( (s[ i] & 0xC0) != 0x80)
+         return( NSUIntegerMax);
+      c = (c << 6) | (s[ i] & 0x3F);
+   }
+
+   *p = (char *) s + extra + 1;
+   return( c);
+}
+
+
+// A single `unicode` line stands for as many UIUnicodeEvents as there are
+// characters in its text, all at the same time, as they are dispatched one
+// after the other anyway.
+//
+- (BOOL) addUnicodeEvents:(struct UIScriptedEvent *) event
+                  lineNum:(NSUInteger) lineNum
+{
+   char         *p;
+   char         *end;
+   NSUInteger   character;
+
+   p   = event->params.unicode.text;
+   end = &p[ event->params.unicode.length];
+
+   while( p < end)
+   {
+      character = decodeUTF8Character( &p, end);
+      if( character == NSUIntegerMax)
+      {
+         mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Text is not valid UTF-8\n", lineNum);
+         return( NO);
+      }
+
+      event->params.unicode.text      = NULL;  // no longer needed
+      event->params.unicode.length    = 0;
+      event->params.unicode.character = character;
+      mulle_structarray_add( &_events, event);
+   }
+
    return( YES);
 }
 
@@ -568,7 +726,14 @@ static NSUInteger   parseModifiers( char *name)
                             lineNum:lineNum
                             lineEnd:lineEnd])
          return( NO);
-      
+
+      if( event.eventType == UIScriptedEventTypeUnicode)
+      {
+         if( ! [self addUnicodeEvents:&event lineNum:lineNum])
+            return( NO);
+         continue;
+      }
+
       // Add event
       mulle_structarray_add( &_events, &event);
    
@@ -743,6 +908,7 @@ forTimerReceiver:self];
    case UIScriptedEventTypeMouseMove:
       inputState.locationInWindow = CGPointMake( scriptEvent->params.mouseMove.x,
                                                   scriptEvent->params.mouseMove.y);
+      _lastMouseLocation = inputState.locationInWindow;
       event = [[UIMouseMotionEvent alloc] initWithInputState:&inputState];
       break;
       
@@ -752,6 +918,7 @@ forTimerReceiver:self];
       inputState.locationInWindow = CGPointMake( scriptEvent->params.mouseButton.x,
                                                   scriptEvent->params.mouseButton.y);
       inputState.buttonStates     = scriptEvent->params.mouseButton.button;
+      _lastMouseLocation          = inputState.locationInWindow;
 
       if( scriptEvent->eventType == UIScriptedEventTypeMouseDown)
       {
@@ -786,6 +953,14 @@ forTimerReceiver:self];
                                                               ? UIEventButtonActionDown
                                                               : UIEventButtonActionUp
                                                   isARepeat:NO];
+      break;
+
+   case UIScriptedEventTypeUnicode:
+      // a typed character has no location of its own, it carries the current
+      // mouse location, which is where the OS sends it from
+      inputState.locationInWindow = _lastMouseLocation;
+      event = [[UIUnicodeEvent alloc] initWithInputState:&inputState
+                                               character:scriptEvent->params.unicode.character];
       break;
       
    default:
@@ -901,13 +1076,14 @@ next:
 
 
 // Event type table for parsing
-static NS_ENUM_TABLE( UIScriptedEventType, 7) =
+static NS_ENUM_TABLE( UIScriptedEventType, 8) =
 {
    { "mouseMove", UIScriptedEventTypeMouseMove },
    { "mouseDown", UIScriptedEventTypeMouseDown },
    { "mouseUp",   UIScriptedEventTypeMouseUp },
    { "keyDown",   UIScriptedEventTypeKeyDown },
    { "keyUp",     UIScriptedEventTypeKeyUp },
+   { "unicode",   UIScriptedEventTypeUnicode },
    { "terminate", UIScriptedEventTypeTerminate },
    { "closeButton", UIScriptedEventTypeCloseButton }
 };

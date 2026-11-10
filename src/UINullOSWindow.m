@@ -209,6 +209,12 @@
 }
 
 
+- (void) os_cancelClose
+{
+   _shouldClose = NO;
+}
+
+
 - (void) os_requestRefresh
 {
 }
@@ -269,6 +275,12 @@
 
 
 #pragma mark - Graphics Context
+
+- (BOOL) haveGraphicsContext
+{
+   return( NO);
+}
+
 
 - (id <UIGraphicsContext>) graphicsContext
 {

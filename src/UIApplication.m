@@ -94,6 +94,7 @@ BOOL            UIApplicationRequestRunLoopBreak;
 - (void) removeAllTimers;
 - (void) removeAllWindows;
 - (void) removeAllInvocations;
+- (void) pollEventsBeforeWindowTeardown;
 
 @end 
 
@@ -159,8 +160,19 @@ static void   UIApplicationInitializeDebuggingFlags( Class self)
 }
 
 
+//
+// deinitialize runs once for every class in the universe teardown, so a
+// subclass of UIApplication is passed through this method as well, with
+// itself as the receiver. The OS layer is process-wide (GLFW is initialized
+// once for the program, see the TODO above), so only UIApplication's own call
+// may tear it down: a second +os_deinitialize polls and terminates a library
+// that is already terminated, which is a crash in the wayland backend.
+//
 + (void) deinitialize
 {
+   if( self != [UIApplication class])
+      return;
+
    if( [self respondsToSelector:@selector( os_deinitialize)])
       [self os_deinitialize];
 }
@@ -339,6 +351,11 @@ static void   UIApplicationInitializeDebuggingFlags( Class self)
    [self removeAllInvocations];
    UIApplicationLog( "terminate: removeAllTimers");
    [self removeAllTimers];
+
+   // drain what the backend queued while there is a window left to dispatch
+   // it to, see -pollEventsBeforeWindowTeardown
+   [self pollEventsBeforeWindowTeardown];
+
    UIApplicationLog( "terminate: removeAllWindows");
    [self removeAllWindows];
    UIApplicationLog( "terminate: removeAllWindows done");
@@ -673,44 +690,66 @@ static void   UIApplicationInitializeDebuggingFlags( Class self)
 /*
  * UIGamepad
  */
+//
+// A gamepad is identified by its osIndex and its object, because the GUID
+// is a product id (two identical pads share it) and the osIndex alone can be
+// reused by a different pad after a replug. The object keeps the identity
+// exact for add/remove, the osIndex makes "same physical pad" stable across
+// unplug/replug events, which deliver a fresh object.
+//
+// If the gamepad is not present, *firstHoleIndex is set to the first empty
+// slot, so that holes get reused instead of growing the array forever.
+//
 static NSUInteger   UIApplicationIndexOfGamepad( UIApplication *self,
                                                  id <UIGamepad> gamepad,
-                                                 NSUInteger * firstHoleIndex,
+                                                 NSUInteger *firstHoleIndex,
                                                  BOOL locking)
 {
-   char        *guid;
-   char        *other_guid;
-   NSUInteger  i;
-   NSUInteger  index;
-   NSLock      *lock;
+   NSInteger    osIndex;
+   NSUInteger   i;
+   NSUInteger   index;
+   NSUInteger   osIndexIndex;
+   NSLock       *lock;
+   id <UIGamepad>   other;
 
-   guid            = [gamepad guidUTF8String];
-   index           = NSNotFound;
-   *firstHoleIndex = NSNotFound;  // superflous but less complicated
+   index        = NSNotFound;
+   osIndexIndex = NSNotFound;
+   osIndex      = [gamepad osIndex];
 
-   if( ! guid)
-      return( index);
+   if( firstHoleIndex)
+      *firstHoleIndex = NSNotFound;
 
    lock = locking ? self->_gamepadsLock : nil;
    NSLockingDo( lock)
    {
       i = 0;
-      mulle_pointerarray_for( &self->_gamepads, gamepad)
+      mulle_pointerarray_for( &self->_gamepads, other)
       {
-         other_guid = [gamepad guidUTF8String];
-         if( ! other_guid)
+         if( ! other)  // hole
          {
-            *firstHoleIndex = i;
+            if( firstHoleIndex && *firstHoleIndex == NSNotFound)
+               *firstHoleIndex = i;
+            i++;
             continue;
          }
-         if( ! strcmp( guid, other_guid))
+         if( other == gamepad)
          {
             index = i;
             break;
          }
+         if( osIndexIndex == NSNotFound && [other osIndex] == osIndex)
+            osIndexIndex = i;
          i++;
       }
+
+      // not the exact object, but the same OS slot
+      if( index == NSNotFound)
+         index = osIndexIndex;
    }
+
+   // if it's not in a hole and not in the array, it belongs in the first hole
+   if( index == NSNotFound && firstHoleIndex)
+      index = *firstHoleIndex;
 
    return( index);
 }
@@ -718,70 +757,126 @@ static NSUInteger   UIApplicationIndexOfGamepad( UIApplication *self,
 
 - (NSUInteger) indexOfGamepad:(id <UIGamepad>) gamepad
 {
-   NSUInteger   unused;
-
-   return( UIApplicationIndexOfGamepad( self, gamepad, &unused, YES));
+   return( UIApplicationIndexOfGamepad( self, gamepad, NULL, YES));
 }
 
 
-
-static NSInteger   UIApplicationIndexForSetGamepad( UIApplication *self,
-                                                    id <UIGamepad> gamepad)
+//
+// exact object only, no osIndex fallback (used by removal)
+//
+static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
+                                                      id <UIGamepad> gamepad)
 {
-   id <UIGamepad>   old;
-   NSUInteger       index;
-   NSUInteger       firstHoleIndex;
+   NSUInteger      i;
+   NSUInteger      index;
+   id <UIGamepad>  other;
 
-   index = UIApplicationIndexOfGamepad( self, gamepad, &firstHoleIndex, NO);
-   if( index == NSNotFound)
+   index = NSNotFound;
+   i     = 0;
+   mulle_pointerarray_for( &self->_gamepads, other)
    {
-      index = firstHoleIndex;
-      if( index == NSNotFound)
-         index = mulle_pointerarray_get_count( &self->_gamepads);
-   }
-   else
-   {
-      // remove previous if present
-      old = mulle_pointerarray_get_zeroing( &self->_gamepads, index);
-      if( old)
+      if( other == gamepad)
       {
-         [old autorelease];
-         self->_numberOfGamepads--;
+         index = i;
+         break;
       }
+      i++;
    }
    return( index);
 }
 
 
-- (void) _addGamepad:(id <UIGamepad>) gamepad
+- (NSUInteger) numberOfGamepads
 {
-   NSInteger   index;
-
-   assert( gamepad);
+   NSUInteger   count;
 
    NSLockingDo( _gamepadsLock)
    {
-      index = UIApplicationIndexForSetGamepad( self, gamepad);
+      count = _numberOfGamepads;
+   }
+
+   return( count);
+}
+
+
+- (NSUInteger) numberOfGamepadSlots
+{
+   NSUInteger   count;
+
+   NSLockingDo( _gamepadsLock)
+   {
+      count = mulle_pointerarray_get_count( &_gamepads);
+   }
+
+   return( count);
+}
+
+
+- (void) _addGamepad:(id <UIGamepad>) gamepad
+{
+   NSUInteger      index;
+   NSUInteger      firstHole;
+   id <UIGamepad>  old;
+
+   assert( gamepad);
+
+   old = nil;
+   NSLockingDo( _gamepadsLock)
+   {
+      // exact object or same osIndex, or (re)uses the first hole
+      index = UIApplicationIndexOfGamepad( self, gamepad, &firstHole, NO);
+      if( index == NSNotFound)
+         index = mulle_pointerarray_get_count( &_gamepads);
+      else
+      {
+         // an existing entry, replace the stale one
+         old = mulle_pointerarray_get_zeroing( &_gamepads, index);
+         if( old)
+         {
+            old = [old retain];
+            _numberOfGamepads--;
+         }
+      }
 
       [gamepad retain];
       mulle_pointerarray_set_zeroing( &_gamepads, index, gamepad);
       _numberOfGamepads++;
    }
+
+   [old autorelease];
 }
 
 
 - (void) _removeGamepad:(id <UIGamepad>) gamepad
 {
-   NSInteger   index;
+   NSUInteger      index;
+   id <UIGamepad>  old;
 
    assert( gamepad);
 
+   old = nil;
    NSLockingDo( _gamepadsLock)
    {
-      index = UIApplicationIndexForSetGamepad( self, gamepad);
-      mulle_pointerarray_set_zeroing( &_gamepads, index, NULL);
-      [gamepad mullePerformFinalize]; // lop off connection to GLFW
+      //
+      // remove only this exact object: a disconnect for an already unplugged
+      // pad must not evict its replacement at the same osIndex
+      //
+      index = UIApplicationLocalIndexOfGamepad( self, gamepad);
+      if( index != NSNotFound)
+      {
+         old = mulle_pointerarray_get_zeroing( &_gamepads, index);
+         if( old)
+         {
+            old = [old retain];
+            mulle_pointerarray_set_zeroing( &_gamepads, index, NULL);
+            _numberOfGamepads--;
+         }
+      }
    }
+
+   // finalize outside of the lock, it may call back into the OS backend
+   [old mullePerformFinalize]; // lop off connection to GLFW
+   [old autorelease];
 }
 
 
@@ -906,12 +1001,34 @@ static NSInteger   UIApplicationIndexForSetGamepad( UIApplication *self,
 }
 
 
+//
+// A window system backend can be left holding events that refer to a window's
+// surface - GLFW's libdecor frames are one. It must not dispatch them after the
+// window is destroyed (it dereferences a surface that is gone), and it cannot
+// do it later either, because terminating the backend discards the display. So
+// the events are drained here, while there is still a window they belong to.
+//
+// This is also what disposes of the wl_display_sync callback that a
+// glfwPostEmptyEvent leaves behind before the display is disconnected.
+//
+- (void) pollEventsBeforeWindowTeardown
+{
+   if( ! mulle_array_get_count( &_windows))
+      return;
+
+   if( [self respondsToSelector:@selector( os_pollEvents)])
+      [self os_pollEvents];
+}
+
+
 - (void) _closeWindows
 {
    id <UIWindow>        window;
    struct mulle_array   tmp;
 
    assert( [NSThread mulleIsMainThread]);
+
+   [self pollEventsBeforeWindowTeardown];
 
    mulle_array_init( &tmp,
                      mulle_array_get_count( &_windows),

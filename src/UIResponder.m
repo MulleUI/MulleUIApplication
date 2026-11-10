@@ -312,6 +312,19 @@ static id   UIResponderPerformSelectorIfResponding( UIResponder *self,
 }
 
 
+//
+// Nobody wants this key as a shortcut unless it's overridden. The window asks
+// this first, so an override here runs even when the responder does not have
+// the focus.
+//
+- (BOOL) performKeyEquivalent:(UIKeyboardEvent *) event
+{
+   UIResponderEventLog( "%#@", event);
+
+   return( NO);
+}
+
+
 - (UIInputEvent *) acceptKeyboardEvent:(UIKeyboardEvent *) event
 {
    SEL   sel;

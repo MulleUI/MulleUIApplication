@@ -49,8 +49,15 @@ Scripts use relative monotonic time. Supported events:
 0.2 mouseUp button=Left x=100 y=100
 0.5 keyDown key=A
 0.6 keyUp key=A
+0.7 unicode text="Hello World"
 1.0 terminate
 ```
+
+`unicode` types text: every UTF-32 character of `text` becomes one `UIUnicodeEvent`
+(all at the same script time, they are dispatched one after the other). The value
+is taken literally, either bare (`text=Hello`) or quoted with `"` or `'` so that
+spaces are possible (`text='a b'`). The event carries the location of the last
+mouse script event, which is where the OS would send it.
 
 Multi-window: prefix with window index `N:`:
 
@@ -65,6 +72,7 @@ Multi-window: prefix with window index `N:`:
 - Window prefixes use **application window index**, not OS handles
 - Invalid window indices abort by default; use `-setAbortOnInvalidWindowIndex:NO` for sparse scripts
 - `UINullWindow` strips retained-style flags — good for routing/replay tests, not retained-buffer behavior
+- Replay input timing is deterministic, but game logic can still be random. Do not seed with `time(NULL)` when a replay must reproduce the same state; use a fixed seed or a deterministic test mode
 
 ## API spellings
 

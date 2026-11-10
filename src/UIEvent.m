@@ -39,10 +39,169 @@
 #import "import-project.h"
 
 #include <ctype.h>
+#include <stdio.h>
+#include <string.h>
 
 
 MULLE_UI_APPLICATION_GLOBAL_VAR
 BOOL   UIEventCtrlClickEmulatesRightClick;
+
+
+//
+// Ask the host for the name of a modifier, otherwise use the platform
+// convention. Set to NULL (the default) to get the built-in names.
+//
+MULLE_UI_APPLICATION_GLOBAL_VAR
+char   *(*UIEventKeyModifierNameFunction)( NSUInteger modifier);
+
+
+char   *UIEventKeyModifierNameUTF8String( NSUInteger modifier)
+{
+   char   *s;
+
+   if( UIEventKeyModifierNameFunction)
+   {
+      s = (*UIEventKeyModifierNameFunction)( modifier);
+      if( s)
+         return( s);
+   }
+
+   // on Apple a shortcut is written with glyphs, elsewhere with words
+   switch( modifier)
+   {
+   case UIEventKeyModifierPrimary :
+#if defined( __APPLE__)
+      return( "⌘");
+#else
+      return( "Ctrl");
+#endif
+
+   case UIEventKeyModifierShift :
+#if defined( __APPLE__)
+      return( "⇧");
+#else
+      return( "Shift");
+#endif
+
+   case UIEventKeyModifierControl :
+#if defined( __APPLE__)
+      return( "⌃");
+#else
+      return( "Ctrl");
+#endif
+
+   case UIEventKeyModifierAlt :
+#if defined( __APPLE__)
+      return( "⌥");
+#else
+      return( "Alt");
+#endif
+
+   case UIEventKeyModifierSuper :
+      return( "Super");
+   }
+   return( NULL);
+}
+
+
+static void   appendUTF8String( char **p, char *end, char *s)
+{
+   size_t   n;
+   size_t   total;
+
+   if( ! s || *p >= end - 1)
+      return;
+
+   total = (size_t) (end - *p) - 1;
+   n     = strlen( s);
+   if( n > total)
+      n = total;
+
+   memcpy( *p, s, n);
+   *p    += n;
+   **p    = 0;
+}
+
+
+//
+// The key in a label: a named key as is ("Enter"), a printable one as the
+// bare upper case character, without the quotes -UIEventKeyUTF8String puts
+// around it.
+//
+static char   *keyNameUTF8String( char *buf, size_t len, NSUInteger key)
+{
+   char   *s;
+   int    c;
+
+   s = _UIEventKeyUTF8String( key);
+   if( s)
+      return( s);
+
+   c = (int) key;
+   if( c > 32 && c < 127)
+   {
+      snprintf( buf, len, "%c", (char) toupper( c));
+      return( buf);
+   }
+   return( UIEventKeyUTF8String( key));
+}
+
+
+char   *UIEventKeyEquivalentUTF8String( char *buf,
+                                        size_t len,
+                                        NSUInteger key,
+                                        NSUInteger modifiers)
+{
+   static NSUInteger   order[] =
+   {
+      UIEventKeyModifierControl,
+      UIEventKeyModifierAlt,
+      UIEventKeyModifierShift,
+      UIEventKeyModifierPrimary,
+      UIEventKeyModifierSuper,
+      0
+   };
+   char        *p;
+   char        *end;
+   char        nameBuf[ 8];
+   char        *name;
+   NSUInteger  i;
+   NSUInteger  bit;
+#if defined( __APPLE__)
+   // glyphs are juxtaposed: ⌃⌥⇧⌘Z
+   int         separator = 0;
+#else
+   int         separator = '+';
+#endif
+
+   if( ! buf || ! len)
+      return( NULL);
+
+   buf[ 0]   = 0;
+   p         = buf;
+   end       = buf + len;
+   modifiers = UIEventKeyModifiersNormalized( modifiers);
+
+   for( i = 0; (bit = order[ i]); i++)
+   {
+      if( ! (modifiers & bit))
+         continue;
+
+      name = UIEventKeyModifierNameUTF8String( bit);
+      if( ! name)
+         continue;
+
+      if( separator && p != buf)
+         appendUTF8String( &p, end, "+");
+      appendUTF8String( &p, end, name);
+   }
+
+   if( separator && p != buf)
+      appendUTF8String( &p, end, "+");
+
+   appendUTF8String( &p, end, keyNameUTF8String( nameBuf, sizeof( nameBuf), key));
+   return( buf);
+}
 
 
 char   *UIEventKeyUTF8String( NSUInteger key)

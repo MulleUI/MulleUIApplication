@@ -83,6 +83,8 @@ Window style flags (UIWindowStyle enum) control window behavior and rendering op
 - `-getScreens:maxCount:intersectingFrame:` - Get all screens intersecting rect
 
 #### Gamepad Support (Threadsafe)
+- `-numberOfGamepads` - Count connected gamepads (holes excluded)
+- `-numberOfGamepadSlots` - Slot count to iterate over (holes included)
 - `-gamepadAtIndex:` - Get gamepad by index (may return nil if unplugged)
 
 #### Timer Support (Threadsafe)
@@ -1182,9 +1184,10 @@ int   main( void)
          print_screen_info( screen, i);
    }
    
-   // Query gamepads (threadsafe)
+   // Query gamepads (threadsafe). Slots are stable but sparse: iterate
+   // all slots and skip holes (nil) where a pad was unplugged.
    mulle_printf( "\n");
-   for( i = 0; i < 16; i++)
+   for( i = 0; i < [app numberOfGamepadSlots]; i++)
    {
       gamepad = [app gamepadAtIndex:i];
       if( gamepad)
