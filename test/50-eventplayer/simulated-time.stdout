@@ -1,0 +1,10 @@
+=== replay under simulated time ===
+
+event 1 type=8 expected=0.000 within-step=YES
+event 2 type=4 expected=0.100 within-step=YES
+event 3 type=4 expected=0.200 within-step=YES
+
+events=3 expected=3
+mismatches=0
+clock-simulated=YES
+RESULT: PASS

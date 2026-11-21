@@ -36,6 +36,7 @@
 
 #import "UIWindowTypes.h"
 
+#include <stdint.h>
 #include <stdio.h>
 
 typedef NS_ENUM( NSUInteger, UIEventPlayerStopAction)
@@ -53,12 +54,15 @@ typedef NS_ENUM( NSUInteger, UIEventPlayerStopAction)
    mulle_absolutetime_t       _startTime;
    NSTimer                   *_timer;
    BOOL                       _stopOnInvalidWindowIndex;
+   BOOL                       _isPlaying;
+   NSUInteger                 _timelineMode;
    NSUInteger                 _currentWindowIndex;   // default window for events without N:
 
    mulle_absolutetime_t       _lastMouseButtonPressTime;
    NSUInteger                 _mouseButtonClickCount;
    CGPoint                    _lastMouseButtonPressLocation;
    CGPoint                    _lastMouseLocation;        // for unicode events
+   NSUInteger                 _mouseButtonStates;        // currently held buttons
 }
 
 @property( assign) NSUInteger   debuggingFlags     MULLE_OBJC_THREADSAFE_PROPERTY;
@@ -73,6 +77,11 @@ typedef NS_ENUM( NSUInteger, UIEventPlayerStopAction)
 // Start playback (call after loading script)
 - (void) startPlayback;
 - (void) stopPlayback;
+
+// Tick based playback. No NSTimer is used. The owner advances the timeline.
+- (void) dispatchEventsForTick:(uint64_t) tick;
+- (BOOL) isPlaying;
+- (BOOL) usesTickTimeline;
 
 // Set to NO to skip events with invalid window index instead of aborting (default: YES)
 - (void) setAbortOnInvalidWindowIndex:(BOOL) flag;

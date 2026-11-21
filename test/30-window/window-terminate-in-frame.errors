@@ -1,0 +1,2 @@
+UIApplication: -terminate must not be called while a frame is rendering
+Use -requestTerminate instead

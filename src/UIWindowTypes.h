@@ -108,6 +108,7 @@ typedef NS_OPTIONS( NSUInteger, UIWindowStyle)
    UIWindowStyleClearType            = 0x00008000,     // nanovg
    UIWindowStyleTraceDrawCalls       = 0x00010000,     // nanovg
    UIWindowStyleNoDrawing            = 0x00020000,     // nanovg
+   UIWindowStyleColorEmoji           = 0x00040000,     // nanovg
 
 // UIWindow
    UIWindowStyleRetained             = 0x00100000,    // use UIWindowBackingStoreRetained
@@ -133,7 +134,7 @@ typedef NS_OPTIONS( NSUInteger, UIWindowStyle)
 
 
 MULLE_UI_APPLICATION_GLOBAL
-NS_OPTIONS_TABLE( UIWindowStyle, 21);
+NS_OPTIONS_TABLE( UIWindowStyle, 22);
 
 static inline char  *UIWindowStyleUTF8String( UIWindowStyle style)
 {

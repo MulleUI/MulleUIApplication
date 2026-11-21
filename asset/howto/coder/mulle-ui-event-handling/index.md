@@ -1,6 +1,8 @@
 <!-- keywords: mulle-ui-event-handling, events, mouse, keyboard, scroll, mouseDown, keyDown, responder, UIResponder, UIControl, UIEvent, first-responder -->
 # mulle-ui-event-handling
 
+Mouse, keyboard, scroll: responder chain, controls, first responder.
+
 Use this topic when you need to handle mouse, keyboard, or scroll input. Covers the responder pattern, control callbacks, and first-responder mechanics.
 
 ## Understand first

@@ -39,6 +39,27 @@
 #import "import-project.h"
 
 #include <errno.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+// poll(2) is POSIX. Windows has no single equivalent: pipes need
+// PeekNamedPipe and sockets WSAPoll. That wait now exists once, for every
+// client, as mulle_windows_poll in MulleObjCWindowsFoundation, where
+// NSRunLoop( Windows) uses it. This library's Windows build does not link the
+// OS foundation though, so descriptors stay unsupported here and
+// -addFileDescriptor:events:source: returns NO until that dependency is added.
+#if defined( _WIN32)
+#  define __MULLE_UI_HAVE_POLL  0
+#else
+#  include <poll.h>
+#  define __MULLE_UI_HAVE_POLL  1
+#endif
+
+
+// A registered descriptor and its owner, kept in two parallel arrays so that
+// poll(2) can take the pollfd array directly.
+
 
 #define MAX_TIMERHOLES    8
 //#define RUN_DEBUG
@@ -49,6 +70,10 @@ struct UIApplicationTimer
    mulle_absolutetime_t   timestamp;
    NSTimer                *timer;
    id <UITimerReceiver>   receiver;
+   // 0.0: use the timer's own repeat interval. A host that knows its timer
+   // should tick faster or slower can override it (see
+   // -setRepeatTimeInterval:forTimer:).
+   mulle_relativetime_t   repeatInterval;
 };
 
 
@@ -95,6 +120,10 @@ BOOL            UIApplicationRequestRunLoopBreak;
 - (void) removeAllWindows;
 - (void) removeAllInvocations;
 - (void) pollEventsBeforeWindowTeardown;
+
+- (mulle_relativetime_t) _runLoopWaitTimeout:(mulle_relativetime_t) deadline;
+- (void) _serviceRunLoopFileDescriptors;
+- (BOOL) _drainFileDescriptors;
 
 @end 
 
@@ -189,6 +218,13 @@ static void   UIApplicationInitializeDebuggingFlags( Class self)
 {
    if( ! UIApp)
       UIApp = [super sharedInstance];
+   return( UIApp);
+}
+
+
+// non-creating, for code that only wants the clock if an app exists
++ (UIApplication *) existingInstance
+{
    return( UIApp);
 }
 
@@ -319,6 +355,10 @@ static void   UIApplicationInitializeDebuggingFlags( Class self)
 
    mulle_map_done( &_standardCursors);
 
+   [self removeAllFileDescriptors];
+   free( _pollFDs);
+   free( _pollSources);
+
    [super dealloc];
 }
 
@@ -338,6 +378,23 @@ static void   UIApplicationInitializeDebuggingFlags( Class self)
 - (int) terminate
 {
    assert( [NSThread mulleIsMainThread]);
+
+   //
+   // -terminate tears the graphics contexts down synchronously. Called from a
+   // frame callback (willDrawFrame:, didDrawFrame:, a raw frame callback, ...)
+   // the contexts are still inside beginRender:/endRender, so finalizing them
+   // here aborts (see CGContext -finalize). Refuse and name the safe API
+   // instead of deferring silently.
+   //
+   if( _state == DrawAndSwap)
+   {
+      mulle_fprintf( stderr,
+                     "UIApplication: -terminate must not be called while a "
+                     "frame is rendering (from a frame callback).\n"
+                     "Use -requestTerminate instead, which defers the teardown "
+                     "until the current frame has finished.\n");
+      abort();
+   }
 
    UIApplicationLog( "terminate called (state=%lu)", (unsigned long) _state);
    UIApplicationRequestRunLoopBreak = YES;
@@ -1352,6 +1409,61 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
 }
 
 
+- (mulle_absolutetime_t) timestamp
+{
+   if( ! _timeIsSimulated)
+      return( mulle_absolutetime_now());
+
+   return( _simulatedTimestamp);
+}
+
+
+- (BOOL) isTimeSimulated
+{
+   return( _timeIsSimulated);
+}
+
+
+- (void) setTimeSimulated:(BOOL) flag
+{
+   assert( [NSThread mulleIsMainThread]);
+
+   // entering simulation starts at the current wall clock, leaving it just
+   // falls back to the clock again
+   if( flag && ! _timeIsSimulated)
+      _simulatedTimestamp = mulle_absolutetime_now();
+
+   _timeIsSimulated = flag;
+}
+
+
+- (void) setSimulatedTimestamp:(mulle_absolutetime_t) timestamp
+{
+   assert( [NSThread mulleIsMainThread]);
+
+   _simulatedTimestamp = timestamp;
+   _timeIsSimulated    = YES;
+}
+
+
+//
+// Advance simulated time by the given amount and give timers and invocations
+// a chance to run. This has no opinion about frame length, the caller decides.
+//
+- (void) advanceTimeBy:(mulle_relativetime_t) seconds
+{
+   assert( [NSThread mulleIsMainThread]);
+
+   if( ! _timeIsSimulated)
+      [self setTimeSimulated:YES];
+
+   _simulatedTimestamp += seconds;
+
+   [self fireTimersIfNeeded:_simulatedTimestamp];
+   [self runInvocations];
+}
+
+
 - (void) addTimer:(NSTimer *) timer
  forTimerReceiver:(id <UITimerReceiver>) receiver
 {
@@ -1368,9 +1480,10 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
 
       assert( [timer mulleIsRelativeTimer]);
 
-      appTimer.timestamp = mulle_absolutetime_now() + [timer mulleRelativeTimeInterval];
-      appTimer.timer     = [timer retain];
-      appTimer.receiver  = receiver; // not retained!
+      appTimer.timestamp      = [self timestamp] + [timer mulleRelativeTimeInterval];
+      appTimer.timer          = [timer retain];
+      appTimer.receiver       = receiver; // not retained!
+      appTimer.repeatInterval = 0.0;
 
       mulle_structarray_add( &_timers, &appTimer);
    }
@@ -1397,12 +1510,47 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
       {
          if( appTimer->timer == timer)
          {
-            appTimer->timestamp = mulle_absolutetime_now() + [timer mulleRelativeTimeInterval];
+            appTimer->timestamp = [self timestamp] + [timer mulleRelativeTimeInterval];
 #ifdef RUN_DEBUG
             MulleUILog( "reset Timer %#@ (%.3f)", timer, appTimer->timestamp);
 #endif
             break;
          }
+      }
+   }
+}
+
+
+// A timer's repeat interval is fixed at creation, but the owner often knows
+// better how often it needs to be called right now: a terminal polls its pty
+// at the frame rate while it is busy and rarely while it is quiet. The
+// override belongs to this application, not to the timer. Shortening the
+// interval also moves the pending fire forward to now + interval, so waking
+// up again does not have to wait for the old slow interval to run out.
+- (void) setRepeatTimeInterval:(mulle_relativetime_t) interval
+                      forTimer:(NSTimer *) timer
+{
+   struct UIApplicationTimer   *appTimer;
+   mulle_absolutetime_t        next;
+
+   if( interval < 0.0)
+      interval = 0.0;
+
+   NSLockingDo( _timersLock)
+   {
+      mulle_structarray_for( &_timers, appTimer)
+      {
+         if( appTimer->timer != timer)
+            continue;
+
+         appTimer->repeatInterval = interval;
+         if( interval > 0.0)
+         {
+            next = [self timestamp] + interval;
+            if( appTimer->timestamp > next)
+               appTimer->timestamp = next;
+         }
+         break;
       }
    }
 }
@@ -1454,7 +1602,9 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
          mulle_structarray_add( &fireTimers, appTimer);
 
          // check if we want to invalidate
-         repeatInterval = [timer mulleRepeatTimeInterval];
+         repeatInterval = appTimer->repeatInterval;
+         if( repeatInterval <= 0.0)
+            repeatInterval = [timer mulleRepeatTimeInterval];
          if( repeatInterval > 0.0)
          {
             // change to "then" + repeatInterval to avoid accumulating errors
@@ -1510,6 +1660,218 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
 // We also put them into the loop, query them for when they want to run.
 //
 
+//
+// File descriptors. The wait below is what makes this portable: every backend
+// can sleep for a finite time, so the loop bounds the sleep itself instead of
+// asking a backend to watch our descriptors.
+//
+- (mulle_relativetime_t) fileDescriptorLatency
+{
+   return( _fileDescriptorLatency ? _fileDescriptorLatency : 1.0 / 120.0);
+}
+
+
+- (void) setFileDescriptorLatency:(mulle_relativetime_t) value
+{
+   if( value <= 0.0)
+      value = 1.0 / 120.0;
+   _fileDescriptorLatency = value;
+}
+
+
+- (mulle_relativetime_t) idleLatency
+{
+   return( _idleLatency ? _idleLatency : 0.25);
+}
+
+
+- (void) setIdleLatency:(mulle_relativetime_t) value
+{
+   if( value <= 0.0)
+      value = 0.25;
+   _idleLatency = value;
+}
+
+
+- (BOOL) addFileDescriptor:(int) fd
+                    events:(UIOEvent) events
+                    source:(id <UIOSource>) source
+{
+   size_t          capacity;
+   short           pollEvents;
+   NSUInteger      i;
+   struct UIFileDescriptorPoll   *fds;
+   id                            *sources;
+
+#if ! __MULLE_UI_HAVE_POLL
+   (void) fd;
+   (void) events;
+   (void) source;
+   return( NO);
+#endif
+
+   assert( [NSThread mulleIsMainThread]);
+
+   if( fd < 0 || ! source || ! events)
+      return( NO);
+
+   for( i = 0; i < _pollCount; i++)
+      if( _pollFDs[ i].fd == fd)
+         return( NO);
+
+   if( _pollCount == _pollCapacity)
+   {
+      capacity = _pollCapacity ? _pollCapacity * 2 : 8;
+      fds      = malloc( capacity * sizeof( struct UIFileDescriptorPoll));
+      sources  = malloc( capacity * sizeof( id));
+      if( ! fds || ! sources)
+      {
+         free( fds);
+         free( sources);
+         return( NO);
+      }
+      if( _pollCount)
+      {
+         memcpy( fds, _pollFDs, _pollCount * sizeof( struct UIFileDescriptorPoll));
+         memcpy( sources, _pollSources, _pollCount * sizeof( id));
+      }
+      free( _pollFDs);
+      free( _pollSources);
+      _pollFDs      = fds;
+      _pollSources  = sources;
+      _pollCapacity = capacity;
+   }
+
+   pollEvents = 0;
+   if( events & UIOEventRead)
+      pollEvents |= POLLIN;
+   if( events & UIOEventWrite)
+      pollEvents |= POLLOUT;
+
+   _pollFDs[ _pollCount].fd      = fd;
+   _pollFDs[ _pollCount].events  = pollEvents;
+   _pollFDs[ _pollCount].revents = 0;
+   _pollSources[ _pollCount]     = [source retain];
+   _pollCount++;
+   return( YES);
+}
+
+
+- (void) removeFileDescriptor:(int) fd
+{
+   NSUInteger   i;
+
+   assert( [NSThread mulleIsMainThread]);
+
+   for( i = 0; i < _pollCount; i++)
+      if( _pollFDs[ i].fd == fd)
+         break;
+   if( i == _pollCount)
+      return;
+
+   [_pollSources[ i] release];
+   _pollCount--;
+   if( i != _pollCount)
+   {
+      _pollFDs[ i]    = _pollFDs[ _pollCount];
+      _pollSources[ i] = _pollSources[ _pollCount];
+   }
+}
+
+
+- (void) removeAllFileDescriptors
+{
+   NSUInteger   i;
+
+   assert( [NSThread mulleIsMainThread]);
+
+   for( i = 0; i < _pollCount; i++)
+      [_pollSources[ i] release];
+   _pollCount = 0;
+}
+
+
+- (NSUInteger) numberOfFileDescriptors
+{
+   return( _pollCount);
+}
+
+
+// One non-blocking poll. Returns YES if anything was dispatched. Sources are
+// retained locally, so a source may remove itself inside the callback.
+- (BOOL) _drainFileDescriptors
+{
+#if ! __MULLE_UI_HAVE_POLL
+   return( NO);
+#else
+   id <UIOSource>   sources[ 16];
+   UIOEvent         events[ 16];
+   int              rval;
+   NSUInteger       i, n;
+   short            revents;
+
+   if( ! _pollCount)
+      return( NO);
+
+   rval = poll( (struct pollfd *) _pollFDs, (nfds_t) _pollCount, 0);
+   if( rval <= 0)
+      return( NO);
+
+   n = 0;
+   for( i = 0; i < _pollCount && n < 16; i++)
+   {
+      revents = _pollFDs[ i].revents;
+      if( ! revents)
+         continue;
+
+      sources[ n] = [_pollSources[ i] retain];
+      events[ n]  = 0;
+      // HUP/ERR/NVAL are reported as "read" so the source can clean up.
+      if( revents & (POLLIN|POLLHUP|POLLERR|POLLNVAL))
+         events[ n] |= UIOEventRead;
+      if( revents & POLLOUT)
+         events[ n] |= UIOEventWrite;
+      n++;
+   }
+
+   for( i = 0; i < n; i++)
+   {
+      [sources[ i] handleReadyEvents:events[ i]];
+      [sources[ i] release];
+   }
+   return( n != 0);
+#endif
+}
+
+
+// Drain until empty, but at most 8 rounds per iteration: a descriptor that is
+// ready and never consumed must not starve timers or frames.
+- (void) _serviceRunLoopFileDescriptors
+{
+   NSUInteger   i;
+
+   for( i = 0; i < 8; i++)
+      if( ! [self _drainFileDescriptors])
+         break;
+}
+
+
+- (mulle_relativetime_t) _runLoopWaitTimeout:(mulle_relativetime_t) deadline
+{
+   mulle_relativetime_t   tick;
+
+   tick = _pollCount ? [self fileDescriptorLatency] : [self idleLatency];
+
+   if( deadline > tick)          // also catches INFINITY
+      deadline = tick;
+   if( deadline < 0.0)
+      deadline = 0.0;
+
+   assert( ! isinf( deadline));
+   return( deadline);
+}
+
+
 - (BOOL) runLoopIteration
 {
    BOOL                   closeWindows;
@@ -1554,7 +1916,7 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
 
    nextWindowDisplayCallInSeconds = INFINITY;
    previous                               = 0.0;
-   now                                    = mulle_absolutetime_now();
+   now                                    = [self timestamp];
 
    _state = DrawAndSwap;
    {
@@ -1566,7 +1928,7 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
          callAgainInSeconds = [window displayFrameIfNeeded:now];
 
          previous = now;
-         now      = mulle_absolutetime_now();
+         now      = [self timestamp];
 
          callAgainInSeconds -= now - previous;
          if( callAgainInSeconds < nextWindowDisplayCallInSeconds)
@@ -1613,11 +1975,13 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
       timeout = nextTimerFireCallInSeconds < nextWindowDisplayCallInSeconds
                   ? nextTimerFireCallInSeconds
                   : nextWindowDisplayCallInSeconds;
-      if( timeout < 0.0)
-         timeout = 0.0;
+
+      // never INFINITY: see _runLoopWaitTimeout:
+      timeout = [self _runLoopWaitTimeout:timeout];
 
       UIApplicationLogVerbose( "-> PollEvents with timeout: %.17f", timeout);
       [self os_waitEventsWithTimeout:timeout];
+      [self _serviceRunLoopFileDescriptors];
       UIApplicationLogVerbose( "<- PollEvents returned");
    }
 

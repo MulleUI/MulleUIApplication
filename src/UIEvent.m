@@ -34,6 +34,8 @@
 //
 #import "UIEvent.h"
 
+#import "UIApplication.h"
+
 #import "import-private.h"
 
 #import "import-project.h"
@@ -41,6 +43,20 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+
+
+//
+// Events are stamped from the application clock, so a fast-forwarded run
+// produces the same stamps as a real-time run of the same length. Without an
+// application (bare windows, isolated tests) the wall clock is all there is.
+//
+static mulle_absolutetime_t   UIEventClockTimestamp( void)
+{
+   UIApplication   *app;
+
+   app = [UIApplication existingInstance];
+   return( app ? [app timestamp] : mulle_absolutetime_now());
+}
 
 
 MULLE_UI_APPLICATION_GLOBAL_VAR
@@ -458,6 +474,8 @@ static void   deallocateEventWithIndex( UIEvent *self, unsigned int index)
 - (instancetype) initWithInputState:(struct UIInputState *) state
 {
    _inputState   = *state;
+   if( ! _inputState.timestamp)
+      _inputState.timestamp = UIEventClockTimestamp();
    _location.x   = CGFLOAT_MIN; // not set
    _locationView = nil;
    
@@ -844,7 +862,7 @@ static struct
                 screenEventType:(UIScreenEventType) screenEventType
 {
    self             = [self init];
-   _timestamp       = mulle_absolutetime_now();
+   _timestamp       = UIEventClockTimestamp();
    _screen          = [screen retain];
    _screenEventType = screenEventType;
    return( self);
@@ -885,7 +903,7 @@ static struct
                 gamepadEventType:(UIGamepadEventType) gamepadEventType
 {
    self              = [self init];
-   _timestamp        = mulle_absolutetime_now();
+   _timestamp        = UIEventClockTimestamp();
    _gamepad          = [gamepad retain];
    _gamepadEventType = gamepadEventType;
    return( self);
@@ -943,7 +961,7 @@ static struct
 
 - (instancetype) init
 {
-   _timestamp = mulle_absolutetime_now();
+   _timestamp = UIEventClockTimestamp();
    return( self);
 }
 
@@ -1087,7 +1105,7 @@ static struct
 
 - (instancetype) initWithEventIdentifier:(NSUInteger) identifier
 {
-   _timestamp       = mulle_absolutetime_now();
+   _timestamp       = UIEventClockTimestamp();
    _eventIdentifier = identifier;
    return( self);
 }

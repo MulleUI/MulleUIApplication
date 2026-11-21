@@ -37,7 +37,7 @@
 #import "import-private.h"
 
 MULLE_UI_APPLICATION_GLOBAL_VAR
-NS_OPTIONS_TABLE( UIWindowStyle, 21) =
+NS_OPTIONS_TABLE( UIWindowStyle, 22) =
 {
    NS_OPTIONS_ITEM( UIWindowStyleNop),
 
@@ -55,6 +55,7 @@ NS_OPTIONS_TABLE( UIWindowStyle, 21) =
    NS_OPTIONS_ITEM( UIWindowStyleForceEdgeAntiAlias),
    NS_OPTIONS_ITEM( UIWindowStyleStencilStrokes),
    NS_OPTIONS_ITEM( UIWindowStyleClearType),
+   NS_OPTIONS_ITEM( UIWindowStyleColorEmoji),
    NS_OPTIONS_ITEM( UIWindowStyleRetained),
    NS_OPTIONS_ITEM( UIWindowStyleRetainedOnMainThread),
 

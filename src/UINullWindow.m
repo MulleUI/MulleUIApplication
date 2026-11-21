@@ -99,6 +99,8 @@
             options |= UIGraphicsEdgeAntiAliasing;
          if( styleMask & UIWindowStyleClearType)
             options |= UIGraphicsUseClearType;
+         if( styleMask & UIWindowStyleColorEmoji)
+            options |= UIGraphicsUseColorEmoji;
          if( styleMask & UIWindowStyleStencilStrokes)
             options |= UIGraphicsUseStencilStrokes;
          if( styleMask & UIWindowStyleTraceDrawCalls)

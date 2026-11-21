@@ -1,6 +1,8 @@
 <!-- keywords: mulleui, app-construction, framerate, continuous, animation, game, event-driven, UIWindow, UIWindowFrameRate, setFrameRate -->
 # MulleUI app construction: decision tree
 
+Continuous, timer, or event? Decide how the window changes first.
+
 Use this howto when starting a new MulleUI app or when diagnosing why your app
 does not render as expected. The first question to answer is: **how does your
 window change over time?**

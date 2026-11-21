@@ -26,5 +26,24 @@ Test 8: Function keys
 Test 9: Window indexing
   Window indexing: SUCCESS
 
-=== All tests completed ===
+Test 10: Tick based script
+  Tick script: SUCCESS
 
+Test 11: Reject mixed timelines
+  Mixed timelines rejected: SUCCESS
+
+Test 12: Drag with tracked button state
+  Tracked drag: SUCCESS
+
+Test 13: Explicit buttons on mouseMove
+  Explicit buttons: SUCCESS
+
+Test 14: mouseDrag shortcut
+  mouseDrag with held button: SUCCESS
+  mouseDrag without held button rejected: SUCCESS
+
+Test 15: Scroll events
+  Scroll parse: SUCCESS
+  Scroll without offset rejected: SUCCESS
+
+=== All tests completed ===

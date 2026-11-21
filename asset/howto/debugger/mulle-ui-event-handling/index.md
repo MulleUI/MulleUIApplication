@@ -1,6 +1,8 @@
 <!-- keywords: debugger, mulle-ui-event-handling, events, mouse, keyboard, responder, control, routing -->
 # mulle-ui-event-handling
 
+Input ignored or misrouted? Trace responder, control, and first responder.
+
 Use this when events don't arrive, arrive at the wrong target, or control callbacks never fire.
 
 ## Local references (MulleUIApplication)

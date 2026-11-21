@@ -1,0 +1,3 @@
+# winedbg (the windows test runner) does not forward the child's stderr, so the
+# expected abort message can not be grepped by .errors. The behaviour is
+# verified on linux and under plain wine. See window-terminate-in-frame.m.

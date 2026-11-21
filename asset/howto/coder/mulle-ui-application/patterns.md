@@ -73,3 +73,24 @@ timer = [NSTimer mulleTimerWithRelativeTimeInterval:0.5
 - Standard cursors: `[UIApp cursorWithStandardShape:...]`.
 - `UIPasteboard` is per-window: `+pasteboardWithWindow:`.
 - `UIFont` is name+size only here; the render backend resolves the actual font later.
+
+## Fast-forward the application clock
+
+```objc
+rate = [window frameRate];
+[app setTimeSimulated:YES];
+[window setFrameRate:UIWindowFrameRateUnsynced];
+for( i = 0; i < frames; i++)
+{
+   [app advanceTimeBy:1.0 / rate];
+   [window processOneFrame];
+}
+[window setFrameRate:rate];
+[app setTimeSimulated:NO];
+```
+
+`UIPureWindow` does exactly this in `-advanceUnpacedByFrames:`, driven by
+`UIPureWindowFastForwardFrames`. Keep the raw rate for restoring:
+`UIWindowFrameRateSynced` is -INFINITY and `Unsynced` is 0.0, so restoring 60.0
+makes the window wait 60 seconds per frame. For retained windows drive `renderWithFrameInfo:` directly,
+because `processOneFrame` asserts retained backing stores away.

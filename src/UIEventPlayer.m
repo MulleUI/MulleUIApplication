@@ -48,8 +48,10 @@
 typedef NS_ENUM( NSUInteger, UIScriptedEventType)
 {
    UIScriptedEventTypeMouseMove,
+   UIScriptedEventTypeMouseDrag,
    UIScriptedEventTypeMouseDown,
    UIScriptedEventTypeMouseUp,
+   UIScriptedEventTypeScroll,
    UIScriptedEventTypeKeyDown,
    UIScriptedEventTypeKeyUp,
    UIScriptedEventTypeUnicode,
@@ -59,7 +61,15 @@ typedef NS_ENUM( NSUInteger, UIScriptedEventType)
 
 
 // Table defined in .m file
-static NS_ENUM_TABLE( UIScriptedEventType, 8);
+static NS_ENUM_TABLE( UIScriptedEventType, 10);
+
+
+typedef NS_ENUM( NSUInteger, UIEventPlayerTimeline)
+{
+   UIEventPlayerTimelineUnknown = 0,
+   UIEventPlayerTimelineSeconds,
+   UIEventPlayerTimelineTicks
+};
 
 
 // Private enum for modifier shortcuts in scripts
@@ -138,7 +148,9 @@ typedef NS_ENUM( NSUInteger, UIScriptKey)
    W          = UIEventKeyW,
    X          = UIEventKeyX,
    Y          = UIEventKeyY,
-   Z          = UIEventKeyZ
+   Z          = UIEventKeyZ,
+   Equal      = UIEventKeyEqual,  /* = */
+   Minus      = UIEventKeyMinus   /* - */
 };
 
 
@@ -161,6 +173,7 @@ static NS_ENUM_TABLE( UIScriptMouseButton, 3);
 
 struct UIScriptedEvent
 {
+   uint64_t                    tick;
    mulle_relativetime_t        relativeTime;
    NSUInteger                  windowIndex;
    UIScriptedEventType         eventType;
@@ -169,8 +182,10 @@ struct UIScriptedEvent
    {
       struct
       {
-         double   x;
-         double   y;
+         double       x;
+         double       y;
+         BOOL         hasButtons;
+         NSUInteger   buttonStates;
       } mouseMove;
       
       struct
@@ -179,6 +194,15 @@ struct UIScriptedEvent
          double       x;
          double       y;
       } mouseButton;
+
+      struct
+      {
+         double   x;
+         double   y;
+         double   dx;
+         double   dy;
+         BOOL     hasLocation;
+      } scroll;
       
       struct
       {
@@ -197,6 +221,19 @@ struct UIScriptedEvent
       } unicode;
    } params;
 };
+
+
+//
+// Replay timing runs on the application clock, so a fast-forwarded replay
+// delivers the same events at the same simulated times as a live one.
+//
+static mulle_absolutetime_t   UIEventPlayerClockTimestamp( void)
+{
+   UIApplication   *app;
+
+   app = [UIApplication existingInstance];
+   return( app ? [app timestamp] : mulle_absolutetime_now());
+}
 
 
 @implementation UIEventPlayer
@@ -240,7 +277,9 @@ static void   UIEventPlayerInitializeDebuggingFlags( Class self)
 {
    _debuggingFlags           = ClassStatic._debuggingFlags;
    _stopOnInvalidWindowIndex = YES;
+   _timelineMode             = UIEventPlayerTimelineUnknown;
    _currentWindowIndex       = 0;
+   _mouseButtonStates        = 0;
 
    mulle_structarray_init( &_events,
                            sizeof( struct UIScriptedEvent),
@@ -301,6 +340,45 @@ static NSUInteger   parseKey( char *name)
 }
 
 
+//
+// "Left", "Left|Right", "Left,Right" -> button state mask
+// returns NO on an unknown name
+//
+static BOOL   parseMouseButtons( char *names, NSUInteger *states)
+{
+   char        *p;
+   char        *q;
+   char        save;
+   NSUInteger  mask;
+
+   mask = 0;
+   p    = names;
+   while( *p)
+   {
+      q    = p;
+      while( *q && *q != '|' && *q != ',')
+         q++;
+      save = *q;
+      *q   = 0;
+      if( *p)
+      {
+         NSUInteger   button;
+
+         button = parseMouseButton( p);
+         if( button == NSUIntegerMax)
+            return( NO);
+         mask |= button;
+      }
+      *q = save;
+      if( ! save)
+         break;
+      p = q + 1;
+   }
+   *states = mask;
+   return( YES);
+}
+
+
 static NSUInteger   parseModifiers( char *name)
 {
    unsigned long long   ull;
@@ -355,15 +433,49 @@ static NSUInteger   parseModifiers( char *name)
    
    event->windowIndex = windowIndex;
    
-   // Parse relative time
-   if( p >= lineEnd || sscanf( p, "%lf", &relativeTime) != 1)
+   if( p < lineEnd &&
+       ! strncmp( p, "tick", 4) &&
+       (p + 4 == lineEnd || isspace( (unsigned char) p[ 4])))
    {
-      mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Failed to parse time from: %.*s\n", 
-                     lineNum, (int)(lineEnd - p), p);
-      return( NO);
+      unsigned long long   tick;
+
+      if( _timelineMode == UIEventPlayerTimelineSeconds)
+      {
+         mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Mixed tick and time based events\n",
+                        lineNum);
+         return( NO);
+      }
+      _timelineMode = UIEventPlayerTimelineTicks;
+
+      p += 4;
+      while( p < lineEnd && isspace( (unsigned char) *p))
+         p++;
+      if( p >= lineEnd || sscanf( p, "%llu", &tick) != 1)
+      {
+         mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Failed to parse tick from: %.*s\n", 
+                        lineNum, (int)(lineEnd - p), p);
+         return( NO);
+      }
+      event->tick = (uint64_t) tick;
    }
-   
-   event->relativeTime = relativeTime;
+   else
+   {
+      if( _timelineMode == UIEventPlayerTimelineTicks)
+      {
+         mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Mixed tick and time based events\n",
+                        lineNum);
+         return( NO);
+      }
+      _timelineMode = UIEventPlayerTimelineSeconds;
+
+      if( p >= lineEnd || sscanf( p, "%lf", &relativeTime) != 1)
+      {
+         mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Failed to parse time from: %.*s\n", 
+                        lineNum, (int)(lineEnd - p), p);
+         return( NO);
+      }
+      event->relativeTime = relativeTime;
+   }
    
    // Skip to event type
    while( p < lineEnd && ! isspace( *p))
@@ -409,12 +521,146 @@ static NSUInteger   parseModifiers( char *name)
    switch( event->eventType)
    {
    case UIScriptedEventTypeMouseMove:
-      if( sscanf( p, "x=%lf y=%lf", 
-                  &event->params.mouseMove.x,
-                  &event->params.mouseMove.y) != 2)
+   case UIScriptedEventTypeMouseDrag:
       {
-         mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Failed to parse mouseMove parameters: %s\n", lineNum, p);
-         return( NO);
+         char        *q;
+         NSUInteger  nFields;
+
+         // defaults: location is required for mouseMove, optional for drag
+         event->params.mouseMove.hasButtons   = NO;
+         event->params.mouseMove.buttonStates = 0;
+         event->params.mouseMove.x            = 0.0;
+         event->params.mouseMove.y            = 0.0;
+
+         q       = p;
+         nFields = 0;
+         while( q < lineEnd)
+         {
+            char   token[ 256];
+            char   *field;
+            size_t  len;
+
+            while( q < lineEnd && isspace( (unsigned char) *q))
+               q++;
+            if( q >= lineEnd)
+               break;
+
+            field = q;
+            while( q < lineEnd && ! isspace( (unsigned char) *q))
+               q++;
+
+            len = (size_t) (q - field);
+            if( len >= sizeof( token))
+               len = sizeof( token) - 1;
+            memcpy( token, field, len);
+            token[ len] = 0;
+
+            if( ! strncmp( token, "x=", 2))
+            {
+               event->params.mouseMove.x = atof( token + 2);
+               nFields++;
+            }
+            else if( ! strncmp( token, "y=", 2))
+            {
+               event->params.mouseMove.y = atof( token + 2);
+               nFields++;
+            }
+            else if( ! strncmp( token, "buttons=", 8) ||
+                     ! strncmp( token, "button=", 7))
+            {
+               char         *names;
+               NSUInteger   states;
+
+               names = token + (strncmp( token, "buttons=", 8) ? 7 : 8);
+               if( ! parseMouseButtons( names, &states))
+               {
+                  mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Invalid button name: %s\n", lineNum, names);
+                  return( NO);
+               }
+               event->params.mouseMove.hasButtons   = YES;
+               event->params.mouseMove.buttonStates = states;
+            }
+            else
+            {
+               mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Unknown mouseMove parameter: %s\n", lineNum, token);
+               return( NO);
+            }
+         }
+
+         if( event->eventType == UIScriptedEventTypeMouseMove && nFields != 2)
+         {
+            mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Failed to parse mouseMove parameters: %s\n", lineNum, p);
+            return( NO);
+         }
+      }
+      break;
+
+   case UIScriptedEventTypeScroll:
+      {
+         char        *q;
+         BOOL        haveOffset;
+
+         event->params.scroll.hasLocation = NO;
+         event->params.scroll.x           = 0.0;
+         event->params.scroll.y           = 0.0;
+         event->params.scroll.dx          = 0.0;
+         event->params.scroll.dy          = 0.0;
+         haveOffset                       = NO;
+
+         q = p;
+         while( q < lineEnd)
+         {
+            char     token[ 256];
+            char     *field;
+            size_t   len;
+
+            while( q < lineEnd && isspace( (unsigned char) *q))
+               q++;
+            if( q >= lineEnd)
+               break;
+
+            field = q;
+            while( q < lineEnd && ! isspace( (unsigned char) *q))
+               q++;
+
+            len = (size_t) (q - field);
+            if( len >= sizeof( token))
+               len = sizeof( token) - 1;
+            memcpy( token, field, len);
+            token[ len] = 0;
+
+            if( ! strncmp( token, "x=", 2))
+            {
+               event->params.scroll.x           = atof( token + 2);
+               event->params.scroll.hasLocation = YES;
+            }
+            else if( ! strncmp( token, "y=", 2))
+            {
+               event->params.scroll.y           = atof( token + 2);
+               event->params.scroll.hasLocation = YES;
+            }
+            else if( ! strncmp( token, "dx=", 3))
+            {
+               event->params.scroll.dx = atof( token + 3);
+               haveOffset              = YES;
+            }
+            else if( ! strncmp( token, "dy=", 3))
+            {
+               event->params.scroll.dy = atof( token + 3);
+               haveOffset              = YES;
+            }
+            else
+            {
+               mulle_fprintf( stderr, "UIEventPlayer: Line %lu: Unknown scroll parameter: %s\n", lineNum, token);
+               return( NO);
+            }
+         }
+
+         if( ! haveOffset)
+         {
+            mulle_fprintf( stderr, "UIEventPlayer: Line %lu: scroll needs dx= and/or dy=\n", lineNum);
+            return( NO);
+         }
       }
       break;
       
@@ -665,9 +911,13 @@ static NSUInteger   decodeUTF8Character( char **p, char *end)
    char                     *lineEnd;
    struct UIScriptedEvent   event;
    NSUInteger               lineNum;
+   NSUInteger               loadButtonStates;
    
    // Clear any existing events
    mulle_structarray_reset( &_events);
+   _timelineMode = UIEventPlayerTimelineUnknown;
+   _mouseButtonStates = 0;
+   loadButtonStates = 0;
    
    p       = scriptText;
    lineNum = 0;
@@ -732,6 +982,48 @@ static NSUInteger   decodeUTF8Character( char **p, char *end)
          if( ! [self addUnicodeEvents:&event lineNum:lineNum])
             return( NO);
          continue;
+      }
+
+      //
+      // static sanity check: a mouseDrag needs a button that is down at that
+      // point in the script. Track the mask as the loader walks the events.
+      //
+      switch( event.eventType)
+      {
+      case UIScriptedEventTypeMouseDown:
+         loadButtonStates |= event.params.mouseButton.button;
+         break;
+
+      case UIScriptedEventTypeMouseUp:
+         loadButtonStates &= ~event.params.mouseButton.button;
+         break;
+
+      case UIScriptedEventTypeMouseMove:
+         if( event.params.mouseMove.hasButtons)
+            loadButtonStates = event.params.mouseMove.buttonStates;
+         break;
+
+      case UIScriptedEventTypeMouseDrag:
+         {
+            NSUInteger   mask;
+
+            mask = event.params.mouseMove.hasButtons
+                      ? event.params.mouseMove.buttonStates
+                      : loadButtonStates;
+            if( ! mask)
+            {
+               mulle_fprintf( stderr,
+                              "UIEventPlayer: Line %lu: mouseDrag without a held button\n",
+                              lineNum);
+               return( NO);
+            }
+            if( event.params.mouseMove.hasButtons)
+               loadButtonStates = event.params.mouseMove.buttonStates;
+         }
+         break;
+
+      default:
+         break;
       }
 
       // Add event
@@ -830,8 +1122,9 @@ static NSUInteger   decodeUTF8Character( char **p, char *end)
 
    UIEventPlayerLog( "");
 
-   _startTime  = mulle_absolutetime_now();
+   _startTime  = UIEventPlayerClockTimestamp();
    _nextIndex  = 0;
+   _isPlaying  = NO;
 
    if( mulle_structarray_get_count( &_events) == 0)
    {
@@ -842,7 +1135,11 @@ static NSUInteger   decodeUTF8Character( char **p, char *end)
    app = [UIApplication sharedInstance];
    // Ensure lifecycle is tied to UIApplication
    [app setEventPlayer:self];
-   
+   _isPlaying = YES;
+
+   if( _timelineMode == UIEventPlayerTimelineTicks)
+      return;
+
    // Schedule first event
    event = mulle_structarray_get( &_events, 0);
    delay = event->relativeTime;
@@ -871,7 +1168,7 @@ forTimerReceiver:self];
       return;
    
    event = mulle_structarray_get( &_events, _nextIndex);
-   now   = mulle_absolutetime_now();
+   now   = UIEventPlayerClockTimestamp();
    delay = (_startTime + event->relativeTime) - now;
    
    if( delay < 0.0)
@@ -906,18 +1203,43 @@ forTimerReceiver:self];
    switch( scriptEvent->eventType)
    {
    case UIScriptedEventTypeMouseMove:
+   case UIScriptedEventTypeMouseDrag:
       inputState.locationInWindow = CGPointMake( scriptEvent->params.mouseMove.x,
                                                   scriptEvent->params.mouseMove.y);
-      _lastMouseLocation = inputState.locationInWindow;
+      //
+      // an explicit buttons= wins and updates the tracked mask, otherwise the
+      // tracked mask is used. A drag without a held button is a hover, which
+      // the loader already rejects.
+      //
+      if( scriptEvent->params.mouseMove.hasButtons)
+         _mouseButtonStates = scriptEvent->params.mouseMove.buttonStates;
+      inputState.buttonStates = _mouseButtonStates;
+      _lastMouseLocation      = inputState.locationInWindow;
       event = [[UIMouseMotionEvent alloc] initWithInputState:&inputState];
       break;
       
    case UIScriptedEventTypeMouseDown:
    case UIScriptedEventTypeMouseUp:
-      inputState.timestamp        = mulle_absolutetime_now();
+      inputState.timestamp        = UIEventPlayerClockTimestamp();
+
+      //
+      // mouseDown: dispatch with the bit set.
+      // mouseUp: dispatch with the bit cleared, so the released button is not
+      // reported as held during the release.
+      //
+      if( scriptEvent->eventType == UIScriptedEventTypeMouseDown)
+      {
+         _mouseButtonStates |= scriptEvent->params.mouseButton.button;
+         inputState.buttonStates = _mouseButtonStates;
+      }
+      else
+      {
+         _mouseButtonStates &= ~scriptEvent->params.mouseButton.button;
+         inputState.buttonStates = _mouseButtonStates;
+      }
+
       inputState.locationInWindow = CGPointMake( scriptEvent->params.mouseButton.x,
                                                   scriptEvent->params.mouseButton.y);
-      inputState.buttonStates     = scriptEvent->params.mouseButton.button;
       _lastMouseLocation          = inputState.locationInWindow;
 
       if( scriptEvent->eventType == UIScriptedEventTypeMouseDown)
@@ -941,6 +1263,24 @@ forTimerReceiver:self];
                                                                ? UIEventButtonActionDown
                                                                : UIEventButtonActionUp
                                                   clickCount:_mouseButtonClickCount];
+      break;
+
+   case UIScriptedEventTypeScroll:
+      inputState.timestamp = UIEventPlayerClockTimestamp();
+      if( scriptEvent->params.scroll.hasLocation)
+      {
+         inputState.locationInWindow = CGPointMake( scriptEvent->params.scroll.x,
+                                                     scriptEvent->params.scroll.y);
+         _lastMouseLocation          = inputState.locationInWindow;
+      }
+      else
+         inputState.locationInWindow = _lastMouseLocation;
+
+      // a wheel event does not disturb the tracked button mask
+      inputState.buttonStates = _mouseButtonStates;
+      event = [[UIMouseScrollEvent alloc] initWithInputState:&inputState
+                                                scrollOffset:CGPointMake( scriptEvent->params.scroll.dx,
+                                                                          scriptEvent->params.scroll.dy)];
       break;
       
    case UIScriptedEventTypeKeyDown:
@@ -979,6 +1319,8 @@ forTimerReceiver:self];
 {
    UIApplication   *app;
 
+   _isPlaying = NO;
+
    app = [UIApplication sharedInstance];
 
    [app removeAllTimersForTimerReceiver:self];
@@ -986,7 +1328,19 @@ forTimerReceiver:self];
 }
 
 
-- (void) timerFired:(NSTimer *) timer
+- (BOOL) isPlaying
+{
+   return( _isPlaying);
+}
+
+
+- (BOOL) usesTickTimeline
+{
+   return( _timelineMode == UIEventPlayerTimelineTicks);
+}
+
+
+- (BOOL) dispatchNextScriptedEvent
 {
    UIApplication             *app;
    id <UIWindow>             window;
@@ -994,8 +1348,9 @@ forTimerReceiver:self];
    UIEvent                   *event;
    NSUInteger                windowCount;
 
-   UIEventPlayerLog( "");
-   
+   if( _nextIndex >= mulle_structarray_get_count( &_events))
+      return( NO);
+
    app = [UIApplication sharedInstance];
    
    // Get current event
@@ -1008,7 +1363,8 @@ forTimerReceiver:self];
          UIEventPlayerLog( "terminate event firing, calling requestTerminate");
          [app requestTerminate];
       }
-      goto next;
+      _nextIndex++;
+      return( YES);
    }
 
    windowCount = [app numberOfWindows];
@@ -1020,9 +1376,10 @@ forTimerReceiver:self];
       if( _stopOnInvalidWindowIndex)
       {
          [self stopPlayback];
-         return;
+         return( NO);
       }
-      goto next;
+      _nextIndex++;
+      return( YES);
    }
 
    window = [app windowAtIndex:scriptEvent->windowIndex];
@@ -1033,9 +1390,10 @@ forTimerReceiver:self];
       if( _stopOnInvalidWindowIndex)
       {
          [self stopPlayback];
-         return;
+         return( NO);
       }
-      goto next;
+      _nextIndex++;
+      return( YES);
    }
 
    switch( scriptEvent->eventType)
@@ -1043,7 +1401,8 @@ forTimerReceiver:self];
    case UIScriptedEventTypeCloseButton :
       UIEventPlayerLog( "closeButton event firing, calling requestClose on window");
       [window os_requestClose];
-      goto next;
+      _nextIndex++;
+      return( YES);
    }
    
    // Create UIEvent from script
@@ -1052,14 +1411,30 @@ forTimerReceiver:self];
    if( ! event)
    {
       mulle_fprintf( stderr, "Event script error: failed to create event\n");
-      goto next;
+      _nextIndex++;
+      return( YES);
    }
    
    UIEventPlayerEventLog( event, "Dispatching scripted event");
    [window receiveRetainedEvent:event];
    
-next:
    _nextIndex++;
+   return( YES);
+}
+
+
+- (void) timerFired:(NSTimer *) timer
+{
+   UIApplication   *app;
+
+   UIEventPlayerLog( "");
+
+   if( ! _isPlaying)
+      return;
+
+   if( ! [self dispatchNextScriptedEvent])
+      return;
+
    if( _nextIndex < mulle_structarray_get_count( &_events))
    {
       [self scheduleNextEvent];
@@ -1068,19 +1443,52 @@ next:
 
    [self stopPlayback];
    if( _stopAction == UIEventPlayerTerminates)
+   {
+      app = [UIApplication sharedInstance];
       [app requestTerminate];
+   }
 }
+
+
+- (void) dispatchEventsForTick:(uint64_t) tick
+{
+   UIApplication             *app;
+   struct UIScriptedEvent    *scriptEvent;
+
+   if( _timelineMode != UIEventPlayerTimelineTicks || ! _isPlaying)
+      return;
+
+   while( _nextIndex < mulle_structarray_get_count( &_events))
+   {
+      scriptEvent = mulle_structarray_get( &_events, _nextIndex);
+      if( scriptEvent->tick > tick)
+         return;
+
+      if( ! [self dispatchNextScriptedEvent])
+         return;
+   }
+
+   [self stopPlayback];
+   if( _stopAction == UIEventPlayerTerminates)
+   {
+      app = [UIApplication sharedInstance];
+      [app requestTerminate];
+   }
+}
+
 
 
 @end
 
 
 // Event type table for parsing
-static NS_ENUM_TABLE( UIScriptedEventType, 8) =
+static NS_ENUM_TABLE( UIScriptedEventType, 10) =
 {
    { "mouseMove", UIScriptedEventTypeMouseMove },
+   { "mouseDrag", UIScriptedEventTypeMouseDrag },
    { "mouseDown", UIScriptedEventTypeMouseDown },
    { "mouseUp",   UIScriptedEventTypeMouseUp },
+   { "scroll",    UIScriptedEventTypeScroll },
    { "keyDown",   UIScriptedEventTypeKeyDown },
    { "keyUp",     UIScriptedEventTypeKeyUp },
    { "unicode",   UIScriptedEventTypeUnicode },
@@ -1156,7 +1564,9 @@ static NS_ENUM_TABLE( UIScriptKey, 60) =
    NS_ENUM_ITEM( W),
    NS_ENUM_ITEM( X),
    NS_ENUM_ITEM( Y),
-   NS_ENUM_ITEM( Z)
+   NS_ENUM_ITEM( Z),
+   NS_ENUM_ITEM( Equal),
+   NS_ENUM_ITEM( Minus)
 };
 
 // Not sure who uses this this

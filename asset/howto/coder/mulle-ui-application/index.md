@@ -1,6 +1,8 @@
 <!-- Keywords: mulle-ui-application, UIApplication, UIEvent, UIWindow, UIEventPlayer, UINullWindow -->
 # mulle-ui-application
 
+Owns the loop, windows, timers, and main-thread handoff.
+
 Use this topic for `UIApplication` lifecycle, window orchestration, timers, main-thread invocations, and window-adjacent resources (cursors, pasteboard, fonts). For specific event activities, see the focused subtopics:
 
 - **mulle-ui-event-handling** — mouse/keyboard/scroll handlers, responder chain, UIControl
@@ -73,3 +75,23 @@ timer = [NSTimer mulleTimerWithRelativeTimeInterval:0.5
                          fireUsesUserInfoAsArgument:NO];
 [app addTimer:timer forTimerReceiver:window];
 ```
+
+## Simulated time
+
+`-timestamp` is the application clock. Normally it is `mulle_absolutetime_now()`;
+while simulated it is whatever you advanced it to.
+
+```objc
+app = [UIApplication sharedInstance];
+[app setSimulatedTimestamp:1000.0];
+[app advanceTimeBy:1.0 / 60.0];
+```
+
+- Timers (`addTimer:`, `resetTimer:`), replay events and event stamps read
+  `-timestamp`. `advanceTimeBy:` fires due timers and runs invocations.
+- The step belongs to the caller: `advanceTimeBy:` adds the delta it is given and
+  has no opinion about frame length.
+- Do not subtract time spent. Live pacing does that; a skip that does it makes
+  `now` machine-dependent.
+- `+existingInstance` returns the application without creating one.
+- Mute audio while `-isTimeSimulated` is YES.

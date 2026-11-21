@@ -1,0 +1,9 @@
+=== scripted drag and scroll ===
+
+
+dragging-motions=2 expected=2
+hover-motions=1 expected=1
+both-down-motions=1 expected=1
+scrolls=1 expected=1
+failures=0
+RESULT: PASS

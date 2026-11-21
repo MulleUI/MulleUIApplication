@@ -37,6 +37,36 @@
 #import "UIWindowTypes.h"
 #import "UICursor.h"
 
+
+// Descriptor readiness, deliberately mirroring poll(2)'s POLLIN/POLLOUT.
+enum
+{
+   UIOEventRead  = 1 << 0,
+   UIOEventWrite = 1 << 1
+};
+typedef NSUInteger   UIOEvent;
+
+
+// Layout-compatible with struct pollfd, so poll(2) can take the array directly.
+// Declared here so this header does not require <poll.h>, which Windows lacks.
+struct UIFileDescriptorPoll
+{
+   int     fd;
+   short   events;
+   short   revents;
+};
+
+
+// The owner of a registered descriptor. -handleReadyEvents: is called on the
+// main thread from the run loop. The source stays retained until it is removed,
+// so it may remove itself during the callback.
+@protocol UIOSource <NSObject>
+
+- (void) handleReadyEvents:(UIOEvent) events;
+
+@end
+
+
 #define N_UIApplicationSpaceDoubles  5
 
 //
@@ -68,11 +98,22 @@
    NSLock *                        _timersLock;
    NSUInteger                      _timerHoles;
    NSUInteger                      _state;
+   mulle_absolutetime_t            _simulatedTimestamp;
+   BOOL                            _timeIsSimulated;
    struct MulleUIResourceStorage   _resourceStorage;
 
    mulle_atomic_pointer_t *        _executionQueue;
    struct mulle_pointermultififo   _invocationList;
    NSMethodSignature *             _bouncerSignature;
+
+   // File descriptors are polled by the run loop, not by a backend (see
+   // MATCHPLAN-UIAPPLICATION-RUNLOOP.md). The wait is bounded, never infinite.
+   struct UIFileDescriptorPoll *   _pollFDs;
+   id *                            _pollSources;
+   NSUInteger                      _pollCount;
+   NSUInteger                      _pollCapacity;
+   mulle_relativetime_t            _fileDescriptorLatency;
+   mulle_relativetime_t            _idleLatency;
 
 // some private state for the runloop, so we can have the iteration
 // run in a separate method
@@ -219,6 +260,50 @@
 
 // like re-adding a timer, the timer is reset to now + offset
 - (void) resetTimer:(NSTimer *) timer                 MULLE_OBJC_THREADSAFE_METHOD;
+
+// Overrides the repeat interval the timer was created with, for this
+// application only. A shorter interval brings the pending fire forward to
+// now + interval; a longer one takes effect after the pending fire.
+- (void) setRepeatTimeInterval:(mulle_relativetime_t) interval
+                      forTimer:(NSTimer *) timer     MULLE_OBJC_THREADSAFE_METHOD;
+
+
+//
+// File descriptors
+//
+// The run loop never sleeps indefinitely: it waits at most
+// `fileDescriptorLatency` (default 1/120 s) and then polls the registered
+// descriptors. No backend needs to know about them, so the same code works on
+// GLFW, SDL, RCore and headless. With no descriptors registered the wait is
+// bounded by `idleLatency` (default 1/4 s), which keeps an idle app quiet
+// without letting it sleep forever.
+//
+@property( assign) mulle_relativetime_t fileDescriptorLatency  MULLE_UI_MAIN_THREAD_ONLY;
+@property( assign) mulle_relativetime_t idleLatency            MULLE_UI_MAIN_THREAD_ONLY;
+
+// returns NO if the descriptor is already registered or the arguments are bad
+- (BOOL) addFileDescriptor:(int) fd
+                    events:(UIOEvent) events
+                    source:(id <UIOSource>) source            MULLE_UI_MAIN_THREAD_ONLY;
+
+- (void) removeFileDescriptor:(int) fd                        MULLE_UI_MAIN_THREAD_ONLY;
+- (void) removeAllFileDescriptors                             MULLE_UI_MAIN_THREAD_ONLY;
+- (NSUInteger) numberOfFileDescriptors                        MULLE_UI_MAIN_THREAD_ONLY;
+
+
+//
+// Time: normally mulle_absolutetime_now(), with simulated time (fast-forward)
+// whatever the caller advanced it to. Simulation is entered and left on the
+// main thread while no window renders, so reads need no lock.
+//
++ (UIApplication *) existingInstance                  MULLE_OBJC_THREADSAFE_METHOD;
+
+- (mulle_absolutetime_t) timestamp                     MULLE_OBJC_THREADSAFE_METHOD;
+- (BOOL) isTimeSimulated                               MULLE_OBJC_THREADSAFE_METHOD;
+
+- (void) setTimeSimulated:(BOOL) flag                  MULLE_UI_MAIN_THREAD_ONLY;
+- (void) setSimulatedTimestamp:(mulle_absolutetime_t) timestamp   MULLE_UI_MAIN_THREAD_ONLY;
+- (void) advanceTimeBy:(mulle_relativetime_t) seconds            MULLE_UI_MAIN_THREAD_ONLY;
 
 
 //

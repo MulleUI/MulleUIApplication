@@ -167,6 +167,90 @@ int   main( void)
    else
       mulle_printf( "  Window indexing: FAILED\n");
    
+   // Test 10: Tick based script
+   mulle_printf( "\nTest 10: Tick based script\n");
+   result = [player loadScriptWithUTF8String:
+      "window 0\n"
+      "tick 0 keyDown key=A\n"
+      "tick 60 keyUp key=A\n"
+      "tick 120 terminate\n"];
+
+   if( result && [player usesTickTimeline])
+      mulle_printf( "  Tick script: SUCCESS\n");
+   else
+      mulle_printf( "  Tick script: FAILED\n");
+
+   // Test 11: Reject mixed seconds and ticks
+   mulle_printf( "\nTest 11: Reject mixed timelines\n");
+   result = [player loadScriptWithUTF8String:
+      "0.0 keyDown key=A\n"
+      "tick 60 keyUp key=A\n"];
+
+   if( ! result)
+      mulle_printf( "  Mixed timelines rejected: SUCCESS\n");
+   else
+      mulle_printf( "  Mixed timelines rejected: FAILED\n");
+
+   // Test 12: drag via tracked button state (A + B)
+   mulle_printf( "\nTest 12: Drag with tracked button state\n");
+   result = [player loadScriptWithUTF8String:
+      "0.10 mouseMove x=300 y=200\n"
+      "0.20 mouseDown button=Left x=300 y=200\n"
+      "0.30 mouseMove x=300 y=240\n"
+      "0.40 mouseMove x=300 y=280\n"
+      "0.50 mouseUp button=Left x=300 y=280\n"];
+   if( result)
+      mulle_printf( "  Tracked drag: SUCCESS\n");
+   else
+      mulle_printf( "  Tracked drag: FAILED\n");
+
+   // Test 13: explicit buttons= mask on motion
+   mulle_printf( "\nTest 13: Explicit buttons on mouseMove\n");
+   result = [player loadScriptWithUTF8String:
+      "0.0 mouseDown button=Left x=10 y=10\n"
+      "0.1 mouseDown button=Right x=10 y=10\n"
+      "0.2 mouseMove x=20 y=20 buttons=Left|Right\n"
+      "0.3 mouseMove x=30 y=30 buttons=Left,Right\n"];
+   if( result)
+      mulle_printf( "  Explicit buttons: SUCCESS\n");
+   else
+      mulle_printf( "  Explicit buttons: FAILED\n");
+
+   // Test 14: mouseDrag shortcut, with and without a held button
+   mulle_printf( "\nTest 14: mouseDrag shortcut\n");
+   result = [player loadScriptWithUTF8String:
+      "0.0 mouseDown button=Left x=10 y=10\n"
+      "0.1 mouseDrag x=20 y=20\n"];
+   if( result)
+      mulle_printf( "  mouseDrag with held button: SUCCESS\n");
+   else
+      mulle_printf( "  mouseDrag with held button: FAILED\n");
+
+   result = [player loadScriptWithUTF8String:
+      "0.0 mouseMove x=10 y=10\n"
+      "0.1 mouseDrag x=20 y=20\n"];
+   if( ! result)
+      mulle_printf( "  mouseDrag without held button rejected: SUCCESS\n");
+   else
+      mulle_printf( "  mouseDrag without held button rejected: FAILED\n");
+
+   // Test 15: scroll events
+   mulle_printf( "\nTest 15: Scroll events\n");
+   result = [player loadScriptWithUTF8String:
+      "0.0 scroll x=320 y=200 dx=0 dy=-1\n"
+      "0.1 scroll dx=1\n"];
+   if( result)
+      mulle_printf( "  Scroll parse: SUCCESS\n");
+   else
+      mulle_printf( "  Scroll parse: FAILED\n");
+
+   result = [player loadScriptWithUTF8String:
+      "0.0 scroll x=320 y=200\n"];
+   if( ! result)
+      mulle_printf( "  Scroll without offset rejected: SUCCESS\n");
+   else
+      mulle_printf( "  Scroll without offset rejected: FAILED\n");
+
    mulle_printf( "\n=== All tests completed ===\n");
 
    return( 0);

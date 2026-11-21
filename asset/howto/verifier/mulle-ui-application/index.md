@@ -1,6 +1,8 @@
 <!-- keywords: uiapplication, uieventplayer, debuggingFlags, null-window, event-reuse, timers, invocations -->
 # Verifying MulleUIApplication integrations
 
+Hangs, dropped events, or headless differences? Use the local hooks.
+
 Use this when user code hangs in the app loop, drops events or timers, misroutes control input, or behaves differently headless versus on a real backend. This repo does have local debug hooks and headless helpers, so prefer them over ad hoc logging first.
 
 ## Understand first
@@ -27,7 +29,7 @@ mulle-sde code search DebuggingFlags
 ## Local references
 
 - `README.md`
-- `asset/dox/TOC.md`
+- `asset/dox/api/toc/index.md`
 - `src/UIApplication.h`
 - `src/UIApplication+UIEvent.h`
 - `src/UIApplication+DebugPrivate.h`

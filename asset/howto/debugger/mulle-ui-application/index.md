@@ -1,6 +1,8 @@
 <!-- keywords: debugger, mulle-ui-application, uiapplication, uievent, uiwindow, invocation, timer, null-window -->
 # Debugging MulleUIApplication
 
+Loop, event, timer, or window-boundary bug? This is the abstract layer.
+
 Use this when a bug sits in the application loop, event delivery, timer/invocation handoff, or the window/backend boundary. This repo is the abstract layer below concrete window backends, so many failures are contract or threading bugs, not drawing bugs.
 
 ## Understand first
@@ -26,7 +28,7 @@ mulle-sde code grep "UIWindowStyleRetained|UIWindowFrameRate|UINullWindow"
 ## Local references
 
 - `README.md`
-- `asset/dox/TOC.md`
+- `asset/dox/api/toc/index.md`
 - `src/UIApplication.h`
 - `src/UIApplication+UIEvent.h`
 - `src/UIEvent.h`
