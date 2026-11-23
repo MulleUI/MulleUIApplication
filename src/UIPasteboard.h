@@ -43,6 +43,9 @@
 // as its own object makes little technical sense. It's just here for
 // familiarity and disoverabilty.
 //
+// When the window has no system clipboard, a process-wide in-process
+// fallback keeps copy/paste working within the application.
+//
 @interface UIPasteboard : NSObject
 
 @property( retain) id <UIWindow>   window;

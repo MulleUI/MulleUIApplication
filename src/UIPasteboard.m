@@ -37,7 +37,37 @@
 #import "import-private.h"
 
 
+//
+// In-process fallback clipboard. UIPasteboard itself is a short-lived wrapper
+// around the window's OS clipboard (see the comment in UIPasteboard.h), so the
+// fallback text has to live outside the instance.
+//
+// It is only touched from the main thread: copy/paste menu actions and OSC 52
+// handling all run there, same as the OS clipboard itself.
+//
+static char   *_fallbackTextUTF8String;
+
+
+static void   _setFallbackTextUTF8String( char * s)
+{
+   struct mulle_allocator   *allocator;
+   char                     *duplicate;
+
+   allocator = &mulle_default_allocator;
+   duplicate = s ? mulle_allocator_strdup( allocator, s) : NULL;
+   mulle_allocator_free( allocator, _fallbackTextUTF8String);
+   _fallbackTextUTF8String = duplicate;
+}
+
+
 @implementation UIPasteboard
+
+- (void) dealloc
+{
+   [_window release];
+   [super dealloc];
+}
+
 
 + (instancetype) pasteboardWithWindow:(id <UIWindow>) window
 {
@@ -51,13 +81,35 @@
 
 - (char *) textUTF8String
 {
-   return( (char *) [_window pasteboardCString]);
+   char   *s;
+
+   //
+   // Prefer the OS clipboard. A window that cannot provide one (headless
+   // backend, or an OS window that does not implement the selector) answers
+   // NULL; fall back to the in-process clipboard instead of losing copy/paste
+   // within the application.
+   //
+   if( [_window respondsToSelector:@selector( pasteboardCString)])
+   {
+      s = (char *) [_window pasteboardCString];
+      if( s && *s)
+         return( s);
+   }
+
+   return( _fallbackTextUTF8String);
 }
 
 
 - (void) setTextUTF8String:(char *) s
 {
-   [_window setPasteboardCString:s];
+   //
+   // Always remember the text in-process, so it can be pasted back even when
+   // there is no OS clipboard. Then hand it to the OS, when it can take it.
+   //
+   _setFallbackTextUTF8String( s);
+
+   if( [_window respondsToSelector:@selector( setPasteboardCString:)])
+      [_window setPasteboardCString:s];
 }
 
 @end

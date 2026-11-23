@@ -54,6 +54,16 @@
    return( nil);
 }
 
+- (char *) pasteboardCString
+{
+   return( NULL);
+}
+
+- (void) setPasteboardCString:(char *) s
+{
+   MULLE_C_UNUSED( s);
+}
+
 - (id <UIGraphicsContext>) renderGraphicsContext
 {
    return( nil);

@@ -274,6 +274,27 @@
 }
 
 
+#pragma mark - Pasteboard
+
+//
+// There is no system clipboard for a null window. Answering NULL (instead of
+// not responding at all) is important: UIPureWindow forwards the clipboard
+// selectors to its OS window, so a missing implementation used to abort with
+// "unknown method". The UI layer keeps an in-process fallback, so copy/paste
+// still works within the application.
+//
+- (char *) pasteboardCString
+{
+   return( NULL);
+}
+
+
+- (void) setPasteboardCString:(char *) s
+{
+   MULLE_C_UNUSED( s);
+}
+
+
 #pragma mark - Graphics Context
 
 - (BOOL) haveGraphicsContext

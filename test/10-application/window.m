@@ -22,6 +22,18 @@
 }
 
 
+- (char *) pasteboardCString
+{
+   return( NULL);
+}
+
+
+- (void) setPasteboardCString:(char *) s
+{
+   MULLE_C_UNUSED( s);
+}
+
+
 - (void) applicationDidAddWindow:(UIApplication *) app
 {
    assert( [NSThread mulleIsMainThread]);

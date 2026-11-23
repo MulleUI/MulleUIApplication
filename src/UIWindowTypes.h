@@ -543,6 +543,16 @@ typedef struct
 
 - (BOOL) haveGraphicsContext;
 
+//
+// OS clipboard access. Every backend must answer these, even when it has no
+// system clipboard: return NULL for "nothing to paste" and ignore the setter.
+// UIPureWindow forwards them to the OS window, so a missing implementation
+// aborts instead of degrading to "no clipboard". The UI layer additionally
+// keeps an in-process fallback clipboard for the application.
+//
+- (char *) pasteboardCString                      MULLE_UI_MAIN_THREAD_ONLY;
+- (void) setPasteboardCString:(char *) s          MULLE_UI_MAIN_THREAD_ONLY;
+
 // return self
 - (id <UIOSWindow>) OSWindow;
 
