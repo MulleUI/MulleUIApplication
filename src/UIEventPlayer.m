@@ -88,76 +88,6 @@ typedef NS_OPTIONS( NSUInteger, UIScriptModifier)
 static NS_OPTIONS_TABLE( UIScriptModifier, 6);
 
 
-// windows defines this (argh) #1#
-#ifdef Escape
-# undef Escape
-#endif
-
-// Private enum for key shortcuts in scripts
-typedef NS_ENUM( NSUInteger, UIScriptKey)
-{
-   Space      = UIEventKeySpace,
-   Enter      = UIEventKeyEnter,
-   Tab        = UIEventKeyTab,
-   Backspace  = UIEventKeyBackspace,
-   //Escape     = UIEventKeyEscape,      // windows defines this (argh) #1#
-   Delete     = UIEventKeyDelete,
-   Insert     = UIEventKeyInsert,
-   Home       = UIEventKeyHome,
-   End        = UIEventKeyEnd,
-   PageUp     = UIEventKeyPageUp,
-   PageDown   = UIEventKeyPageDown,
-   Left       = UIEventKeyLeft,
-   Right      = UIEventKeyRight,
-   Up         = UIEventKeyUp,
-   Down       = UIEventKeyDown,
-   F1         = UIEventKeyF1,
-   F2         = UIEventKeyF2,
-   F3         = UIEventKeyF3,
-   F4         = UIEventKeyF4,
-   F5         = UIEventKeyF5,
-   F6         = UIEventKeyF6,
-   F7         = UIEventKeyF7,
-   F8         = UIEventKeyF8,
-   F9         = UIEventKeyF9,
-   F10        = UIEventKeyF10,
-   F11        = UIEventKeyF11,
-   F12        = UIEventKeyF12,
-   A          = UIEventKeyA,
-   B          = UIEventKeyB,
-   C          = UIEventKeyC,
-   D          = UIEventKeyD,
-   E          = UIEventKeyE,
-   F          = UIEventKeyF,
-   G          = UIEventKeyG,
-   H          = UIEventKeyH,
-   I          = UIEventKeyI,
-   J          = UIEventKeyJ,
-   K          = UIEventKeyK,
-   L          = UIEventKeyL,
-   M          = UIEventKeyM,
-   N          = UIEventKeyN,
-   O          = UIEventKeyO,
-   P          = UIEventKeyP,
-   Q          = UIEventKeyQ,
-   R          = UIEventKeyR,
-   S          = UIEventKeyS,
-   T          = UIEventKeyT,
-   U          = UIEventKeyU,
-   V          = UIEventKeyV,
-   W          = UIEventKeyW,
-   X          = UIEventKeyX,
-   Y          = UIEventKeyY,
-   Z          = UIEventKeyZ,
-   Equal      = UIEventKeyEqual,  /* = */
-   Minus      = UIEventKeyMinus   /* - */
-};
-
-
-// Table defined in .m file
-static NS_ENUM_TABLE( UIScriptKey, 60);
-
-
 // Private enum for mouse button shortcuts in scripts
 typedef NS_ENUM( NSUInteger, UIScriptMouseButton)
 {
@@ -332,11 +262,7 @@ static NSUInteger   parseMouseButton( char *name)
 
 static NSUInteger   parseKey( char *name)
 {
-   unsigned long long   ull;
-
-   if( NS_ENUM_PARSE_STRICT( UIScriptKey, name, &ull))
-      return( (NSUInteger) ull);
-   return( NSUIntegerMax);
+   return( UIEventKeyParseUTF8String( name));
 }
 
 
@@ -414,19 +340,26 @@ static NSUInteger   parseModifiers( char *name)
    while( p < lineEnd && isspace( *p))
       p++;
    
-   // Check for window index (N:)
-   if( p < lineEnd && isdigit( *p))
+   // Check for window index (N:). The colon must directly follow the leading
+   // digits, otherwise a ": " inside the payload (a quoted unicode text= for
+   // example) would be taken for the index.
+   if( p < lineEnd && isdigit( (unsigned char) *p))
    {
-      char   *colon;
-      
-      colon = strchr( p, ':');
-      if( colon && colon < lineEnd && colon[ 1] == ' ')
+      char   *digits;
+
+      digits = p;
+      while( digits < lineEnd && isdigit( (unsigned char) *digits))
+         digits++;
+
+      if( digits + 1 < lineEnd &&
+          digits[ 0] == ':' &&
+          digits[ 1] == ' ')
       {
          windowIndex    = (NSUInteger) strtoul( p, NULL, 10);
-         p              = colon + 1;
-         
+         p              = digits + 2;
+
          // Skip whitespace after colon
-         while( p < lineEnd && isspace( *p))
+         while( p < lineEnd && isspace( (unsigned char) *p))
             p++;
       }
    }
@@ -1304,10 +1237,9 @@ forTimerReceiver:self];
       break;
       
    default:
-      mulle_fprintf( stderr,
-                     "UIEventPlayer: unsupported scripted event type %u\n",
-                     (unsigned) scriptEvent->eventType);
-      abort();
+      MulleObjCThrowInternalInconsistencyExceptionUTF8String(
+         "UIEventPlayer: unsupported scripted event type %u",
+         (unsigned) scriptEvent->eventType);
       break;
    }
    
@@ -1509,66 +1441,6 @@ static NS_OPTIONS_TABLE( UIScriptModifier, 6) =
 };
 
 
-// Key shortcuts table for parsing
-static NS_ENUM_TABLE( UIScriptKey, 60) =
-{
-   NS_ENUM_ITEM( Space),
-   NS_ENUM_ITEM( Enter),
-   NS_ENUM_ITEM( Tab),
-   NS_ENUM_ITEM( Backspace),
-   NS_ENUM_ITEM( UIEventKeyEscape),  // windows redefines this
-   NS_ENUM_ITEM( Delete),
-   NS_ENUM_ITEM( Insert),
-   NS_ENUM_ITEM( Home),
-   NS_ENUM_ITEM( End),
-   NS_ENUM_ITEM( PageUp),
-   NS_ENUM_ITEM( PageDown),
-   NS_ENUM_ITEM( Left),
-   NS_ENUM_ITEM( Right),
-   NS_ENUM_ITEM( Up),
-   NS_ENUM_ITEM( Down),
-   NS_ENUM_ITEM( F1),
-   NS_ENUM_ITEM( F2),
-   NS_ENUM_ITEM( F3),
-   NS_ENUM_ITEM( F4),
-   NS_ENUM_ITEM( F5),
-   NS_ENUM_ITEM( F6),
-   NS_ENUM_ITEM( F7),
-   NS_ENUM_ITEM( F8),
-   NS_ENUM_ITEM( F9),
-   NS_ENUM_ITEM( F10),
-   NS_ENUM_ITEM( F11),
-   NS_ENUM_ITEM( F12),
-   NS_ENUM_ITEM( A),
-   NS_ENUM_ITEM( B),
-   NS_ENUM_ITEM( C),
-   NS_ENUM_ITEM( D),
-   NS_ENUM_ITEM( E),
-   NS_ENUM_ITEM( F),
-   NS_ENUM_ITEM( G),
-   NS_ENUM_ITEM( H),
-   NS_ENUM_ITEM( I),
-   NS_ENUM_ITEM( J),
-   NS_ENUM_ITEM( K),
-   NS_ENUM_ITEM( L),
-   NS_ENUM_ITEM( M),
-   NS_ENUM_ITEM( N),
-   NS_ENUM_ITEM( O),
-   NS_ENUM_ITEM( P),
-   NS_ENUM_ITEM( Q),
-   NS_ENUM_ITEM( R),
-   NS_ENUM_ITEM( S),
-   NS_ENUM_ITEM( T),
-   NS_ENUM_ITEM( U),
-   NS_ENUM_ITEM( V),
-   NS_ENUM_ITEM( W),
-   NS_ENUM_ITEM( X),
-   NS_ENUM_ITEM( Y),
-   NS_ENUM_ITEM( Z),
-   NS_ENUM_ITEM( Equal),
-   NS_ENUM_ITEM( Minus)
-};
-
 // Not sure who uses this this
 // Mouse button shortcuts table for parsing (manual entries for custom names)
 static NS_ENUM_TABLE( UIScriptMouseButton, 3) =
@@ -1577,13 +1449,3 @@ static NS_ENUM_TABLE( UIScriptMouseButton, 3) =
    { "Right",  UIEventMouseButtonRight },
    { "Middle", UIEventMouseButtonMiddle }
 };
-
-// #1#
-//
-// /home/src/srcO/MulleUI/MulleUIApplication/src/UIEventPlayer.m:72:4: error: redefinition of 'Escape'
-//    72 |    Escape     = UIEventKeyEscape,
-//       |    ^
-// /opt/mulle-clang-project-windows/21.1.8.5/x86_64-w64-mingw32/include/wingdi.h:3018:24: note: previous definition is here
-//  3018 |   WINGDIAPI int WINAPI Escape(HDC hdc,int iEscape,int cjIn,LPCSTR pvIn,LPVOID pvOut);
-//
-// But why does the preprocessor care ? Are we still doing C here ??

@@ -251,6 +251,27 @@ int   main( void)
    else
       mulle_printf( "  Scroll without offset rejected: FAILED\n");
 
+   // Test 16: a colon followed by a space inside unicode text must not be
+   // mistaken for a window index
+   mulle_printf( "\nTest 16: unicode text containing colon space\n");
+   result = [player loadScriptWithUTF8String:
+      "window 0\n"
+      "0.60 unicode text='printf \"a: b\\n\"'\n"
+      "0.75 keyDown key=Enter\n"
+      "1.00 terminate\n"];
+   if( result)
+      mulle_printf( "  Colon text: SUCCESS\n");
+   else
+      mulle_printf( "  Colon text: FAILED\n");
+
+   result = [player loadScriptWithUTF8String:
+      "1: 0.60 unicode text='a: b'\n"
+      "1.00 terminate\n"];
+   if( result)
+      mulle_printf( "  Window index with colon text: SUCCESS\n");
+   else
+      mulle_printf( "  Window index with colon text: FAILED\n");
+
    mulle_printf( "\n=== All tests completed ===\n");
 
    return( 0);

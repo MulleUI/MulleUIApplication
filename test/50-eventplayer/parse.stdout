@@ -46,4 +46,8 @@ Test 15: Scroll events
   Scroll parse: SUCCESS
   Scroll without offset rejected: SUCCESS
 
+Test 16: unicode text containing colon space
+  Colon text: SUCCESS
+  Window index with colon text: SUCCESS
+
 === All tests completed ===

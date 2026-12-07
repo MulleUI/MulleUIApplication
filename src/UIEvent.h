@@ -1047,6 +1047,37 @@ static inline char   *_UIEventKeyUTF8String( NSUInteger key)
 }
 
 
+//
+// Inverse of _UIEventKeyUTF8String(): the canonical name of a key back to its
+// key code. The match is exact and case-sensitive, so "Comma" is
+// UIEventKeyComma and "comma" is not a key. Returns NSUIntegerMax for a name
+// that names no key.
+//
+// "UIEventKeyEscape" is accepted as a deprecated alias: the old UIEventPlayer
+// table stringified the enum item, so that was the only spelling of Escape that
+// ever resolved correctly. Remove it once no script uses it anymore.
+//
+static inline NSUInteger   UIEventKeyParseUTF8String( char *name)
+{
+   NSUInteger   key;
+   char        *s;
+
+   if( ! name)
+      return( NSUIntegerMax);
+
+   if( ! strcmp( name, "UIEventKeyEscape"))
+      return( UIEventKeyEscape);
+
+   for( key = 0; key <= UIEventKeyLast; key++)
+   {
+      s = _UIEventKeyUTF8String( key);
+      if( s && ! strcmp( s, name))
+         return( key);
+   }
+   return( NSUIntegerMax);
+}
+
+
 MULLE_UI_APPLICATION_GLOBAL
 char   *UIEventKeyUTF8String( NSUInteger key);
 

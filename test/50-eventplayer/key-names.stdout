@@ -1,0 +1,20 @@
+=== UIEventPlayer key name test ===
+
+Test 1: every named key round trips
+  Round trip: SUCCESS (120 names)
+
+Test 2: punctuation and digits
+  Punctuation and digits: SUCCESS
+
+Test 3: function keys and Escape
+  Function keys and Escape: SUCCESS
+
+Test 4: chords load end to end
+  Chord: SUCCESS
+  Deprecated alias: SUCCESS
+
+Test 5: unknown names rejected
+  Unknown names not parsed: SUCCESS
+  Unknown key rejected: SUCCESS
+
+=== All tests completed ===

@@ -387,14 +387,11 @@ static void   UIApplicationInitializeDebuggingFlags( Class self)
    // instead of deferring silently.
    //
    if( _state == DrawAndSwap)
-   {
-      mulle_fprintf( stderr,
-                     "UIApplication: -terminate must not be called while a "
-                     "frame is rendering (from a frame callback).\n"
-                     "Use -requestTerminate instead, which defers the teardown "
-                     "until the current frame has finished.\n");
-      abort();
-   }
+      MulleObjCThrowInternalInconsistencyExceptionUTF8String(
+         "UIApplication: -terminate must not be called while a "
+         "frame is rendering (from a frame callback).\n"
+         "Use -requestTerminate instead, which defers the teardown "
+         "until the current frame has finished.");
 
    UIApplicationLog( "terminate called (state=%lu)", (unsigned long) _state);
    UIApplicationRequestRunLoopBreak = YES;
