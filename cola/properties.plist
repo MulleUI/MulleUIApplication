@@ -6,6 +6,7 @@
       language="c";
       dialect="objc";
       name="MulleUIApplication";
+      version="0.2.0";
       user="MulleUI";
       repo="MulleUIApplication";
       homepage="https://github.com/MulleUI/MulleUIApplication";

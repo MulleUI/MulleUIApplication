@@ -50,6 +50,11 @@ Window style flags (UIWindowStyle enum) control window behavior and rendering op
   - `_customCursors` (mulle_map): Custom cursors with lock
   - `_timers` (mulle_structarray): Threadsafe timer list
   - `_invocationList` (mulle_pointermultififo): Main-thread invocation queue
+  - `_pollFDs` (`struct UIFileDescriptorPoll *`): Registered file descriptors polled by the run loop
+  - `_pollSources` (`id *`): Owning `id <UIOSource>` per registered descriptor
+  - `_pollCount` / `_pollCapacity` (NSUInteger): Descriptor array size and capacity
+  - `_fileDescriptorLatency` / `_idleLatency` (mulle_relativetime_t): Run loop wait bounds
+  - `_simulatedTimestamp` (mulle_absolutetime_t) / `_timeIsSimulated` (BOOL): Simulated time state
 - **Properties:**
   - `delegate` (assign, main-thread): Optional delegate (unused currently)
   - `returnStatus` (assign, main-thread): Exit code returned by `-runApp`
@@ -57,9 +62,12 @@ Window style flags (UIWindowStyle enum) control window behavior and rendering op
   - `styleSheet` (retain, main-thread): Application-level style payload consumed by UIWindow in `-_initWithFrame:`
   - `eventPlayer` (retain, main-thread): Optional UIEventPlayer for event replay
   - `osKeyWindow` (retain, setter=setOSKeyWindow:, main-thread): Window receiving ambiguous events
+  - `fileDescriptorLatency` (assign, main-thread): Maximum run loop wait (default 1/120 s) before polling registered descriptors
+  - `idleLatency` (assign, main-thread): Maximum run loop wait (default 1/4 s) when no descriptors are registered, so an idle app never sleeps forever
 
 #### Lifecycle Functions
 - `+sharedInstance` - Get singleton (creates if needed, sets `UIApp` global)
+- `+existingInstance` - Get the already-created singleton without creating one; returns nil if none exists (threadsafe)
 - `-runApp` - Start event loop, returns exit code when all windows close (main-thread)
 - `-runLoop` - Continuous event loop (main-thread)
 - `-runLoopIteration` - Single event loop iteration (main-thread)
@@ -93,6 +101,7 @@ Window style flags (UIWindowStyle enum) control window behavior and rendering op
 - `-removeAllTimersForTimerReceiver:` - Cancel all timers for receiver
 - `-removeAllTimers` - Cancel all timers globally
 - `-resetTimer:` - Restart timer countdown from now
+- `-setRepeatTimeInterval:forTimer:` - Override the repeat interval the timer was created with, for this application only; a shorter interval pulls the pending fire forward to now + interval, a longer one takes effect after the pending fire (threadsafe)
 
 #### Cursor Management
 - `-cursorWithStandardShape:` - Get standard cursor (arrow, hand, text, resize) - threadsafe
@@ -105,6 +114,30 @@ Window style flags (UIWindowStyle enum) control window behavior and rendering op
 - `-invokeOnMainThread:waitUntilDone:` - Sync execution (blocks caller until done)
 - `-runInvocations` - Process pending invocations (called internally during run loop)
 - `-removeAllInvocations` - Clear queue (testing only)
+
+#### File Descriptor Polling (Main Thread Only)
+
+The run loop itself polls registered file descriptors, so no backend (GLFW, SDL, RCore, headless) needs to know about them. The run loop never sleeps indefinitely: it waits at most `fileDescriptorLatency` and then polls the descriptors; with none registered the wait is bounded by `idleLatency`.
+
+- `typedef NSUInteger UIOEvent` - Descriptor readiness mask, mirroring `poll(2)`:
+  - `UIOEventRead` (1 << 0) - Descriptor is readable
+  - `UIOEventWrite` (1 << 1) - Descriptor is writable
+- `struct UIFileDescriptorPoll` - Layout-compatible with `struct pollfd` for direct use with `poll(2)`; declared here because Windows lacks `<poll.h>`. Fields: `fd` (int), `events` (short), `revents` (short).
+- `@protocol UIOSource <NSObject>` - Owner of a registered descriptor. `-handleReadyEvents:(UIOEvent) events` is called on the main thread from the run loop; the source stays retained until removed, so it may remove itself during the callback.
+- `-addFileDescriptor:events:source:` - Register a descriptor with its owner and readiness mask; returns NO if already registered or arguments are bad
+- `-removeFileDescriptor:` - Unregister a descriptor by file descriptor number
+- `-removeAllFileDescriptors` - Unregister every descriptor
+- `-numberOfFileDescriptors` - Count registered descriptors
+
+#### Time Simulation
+
+Time normally comes from `mulle_absolutetime_now()`, or from a caller-advanced simulated clock for fast-forward playback. Simulation is entered and left on the main thread while no window renders, so reads need no lock.
+
+- `-timestamp` - Current time, real or simulated (threadsafe)
+- `-isTimeSimulated` - Whether simulated time is active (threadsafe)
+- `-setTimeSimulated:` - Enter or leave simulated time (main-thread)
+- `-setSimulatedTimestamp:` - Set the simulated time directly (main-thread)
+- `-advanceTimeBy:` - Advance simulated time by a relative amount (main-thread)
 
 #### OS Integration Category (Main Thread Only)
 
@@ -120,7 +153,7 @@ The category `@interface UIApplication( OS) < MulleObjCFuture>` conforms to `Mul
 - `-os_sendEmptyEvent` - Wake up event loop (threadsafe)
 
 #### Global Variables and Functions
-- `MULLE_UI_APPLICATION_VERSION` - Library version as `((0UL << 20) | (1 << 8) | 1)` (major.minor.patch)
+- `MULLE_UI_APPLICATION_VERSION` - Library version as `((0UL << 20) | (2 << 8) | 0)` (major.minor.patch)
 - `UIApp` - Global singleton pointer set by `+sharedInstance`
 - `UIApplicationRequestRunLoopBreak` - Signal to break run loop (for signal handlers)
 - `UIApplicationMain()` - Standard main function wrapper
@@ -265,6 +298,7 @@ The category `@interface UIApplication( OS) < MulleObjCFuture>` conforms to `Mul
 - `UIWindowEventTypeUTF8String()` - Window event type to string
 - `UIScreenEventTypeUTF8String()` - Screen event type to string
 - `UIGamepadEventTypeUTF8String()` - Gamepad event type to string
+- `UIEventKeyParseUTF8String( char *name)` - Inverse of `UIEventKeyUTF8String()`: canonical key name back to its key code. The match is exact and case-sensitive ("Comma" is `UIEventKeyComma`, "comma" is not a key); returns `NSUIntegerMax` for a name that names no key. Accepts `"UIEventKeyEscape"` as a deprecated alias for `UIEventKeyEscape`.
 
 #### Ctrl+Click Emulation
 - **`UIEventCtrlClickEmulatesRightClick`** (BOOL, global) - Emulate right-click when ctrl+left-click. Enabled by default. Set `MULLE_UI_CTRL_CLICK_EMULATES_RIGHT=NO` to disable.
@@ -401,7 +435,7 @@ The category `@interface UIApplication( OS) < MulleObjCFuture>` conforms to `Mul
 ### 3.6. `UIPasteboard.h`
 
 #### `@interface UIPasteboard`
-- **Purpose:** Clipboard/pasteboard abstraction tied to a specific window (platform limitation).
+- **Purpose:** Clipboard/pasteboard abstraction tied to a specific window (platform limitation). When the window has no system clipboard, a process-wide in-process fallback keeps copy/paste working within the application.
 - **Properties:**
   - `window` (id <UIWindow>, retain) - Associated window
 - **Methods:**
@@ -430,6 +464,7 @@ The category `@interface UIApplication( OS) < MulleObjCFuture>` conforms to `Mul
   - `UIWindowStyleClearType` (0x8000) - ClearType text rendering
   - `UIWindowStyleTraceDrawCalls` (0x10000) - Debug draw call tracing
   - `UIWindowStyleNoDrawing` (0x20000) - Disable drawing
+  - `UIWindowStyleColorEmoji` (0x40000) - Nanovg color emoji rendering
   - `UIWindowStyleRetained` (0x100000) - Retained framebuffer on separate thread
   - `UIWindowStyleRetainedOnMainThread` (0x200000) - Retained framebuffer on main thread
   - `UIWindowStyleProfileQueue` (0x400000) - Profile queue performance
@@ -496,6 +531,7 @@ The category `@interface UIApplication( OS) < MulleObjCFuture>` conforms to `Mul
   - `-gamepadAtIndex:` - Get gamepad
   - `-getOSWindowInfo:` - Query window info (threadsafe)
   - OS methods: `os_setSwapInterval:`, `os_activateGraphicsContext`, `os_swapBuffers`, `os_requestClose`, `os_show`, `os_hide`, `os_setWindowPosition:`, etc.
+  - `-pasteboardCString` / `-setPasteboardCString:` - OS clipboard access (main-thread). Every backend must answer these even when it has no system clipboard: return NULL for "nothing to paste" and ignore the setter.
 
 #### `@protocol UIScreen`
 - **Purpose:** Monitor/display abstraction.
@@ -582,6 +618,9 @@ The category `@interface UIApplication( OS) < MulleObjCFuture>` conforms to `Mul
   - `_nextIndex` (NSUInteger) - Cursor into events array
   - `_startTime` (mulle_absolutetime_t) - Playback start timestamp
   - `_stopOnInvalidWindowIndex` (BOOL) - Abort on invalid window index (default: YES)
+  - `_isPlaying` (BOOL) - Playback active flag
+  - `_timelineMode` (NSUInteger) - Timer-based vs tick-based timeline
+  - `_mouseButtonStates` (NSUInteger) - Currently held mouse buttons
   - `_currentWindowIndex` (NSUInteger) - Default window for events without explicit window
 - **Properties:**
   - `debuggingFlags` (assign, threadsafe) - Debug logging control
@@ -593,6 +632,9 @@ The category `@interface UIApplication( OS) < MulleObjCFuture>` conforms to `Mul
 - **Playback Control:**
   - `-startPlayback` - Begin event replay
   - `-stopPlayback` - Stop event replay
+  - `-dispatchEventsForTick:` - Tick-based playback: dispatch the events due at the given tick. No `NSTimer` is used; the owner advances the timeline.
+  - `-isPlaying` - Whether playback is currently active
+  - `-usesTickTimeline` - Whether this player uses the tick-based timeline
 - **Configuration:**
   - `-setAbortOnInvalidWindowIndex:` / `-abortOnInvalidWindowIndex` - Control invalid window handling
 - **UITimerReceiver:**
