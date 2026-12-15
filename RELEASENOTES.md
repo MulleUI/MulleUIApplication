@@ -1,6 +1,8 @@
 ## 0.2.0
 
 
+
+
 * README now explains adding MulleUIApplication as a CMake FetchContent
   subproject, alongside the existing mulle-sde and clib instructions
 * API reference covers file descriptor polling driven by the run loop
