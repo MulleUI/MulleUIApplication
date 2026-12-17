@@ -1,4 +1,14 @@
-## 0.2.0
+### 0.2.1
+
+
+fix: release a gamepad when it is replaced or removed
+
+* `_addGamepad:` retained the pad for the slot array and
+  `_removeGamepad:` (and the replace path in `_addGamepad:`) retained it again
+  only to autorelease it, which cancelled out. The reference owned by the array
+  was never dropped, so every unplugged or replaced gamepad leaked.
+
+### 0.2.0
 
 
 

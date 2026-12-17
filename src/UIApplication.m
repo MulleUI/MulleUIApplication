@@ -897,7 +897,14 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
       _numberOfGamepads++;
    }
 
+   //
+   // drop the temporary retain from above (deferred, so an autoreleased
+   // Gamepad in the call stack stays alive) and the reference that the array
+   // owned for the replaced Gamepad. The pointerarray does not release, so
+   // without the second drop every replacement leaked its predecessor.
+   //
    [old autorelease];
+   [old release];
 }
 
 
@@ -930,7 +937,14 @@ static NSUInteger   UIApplicationLocalIndexOfGamepad( UIApplication *self,
 
    // finalize outside of the lock, it may call back into the OS backend
    [old mullePerformFinalize]; // lop off connection to GLFW
+   //
+   // drop the temporary retain from above (deferred, so the finalize above
+   // and any callback still see a live Gamepad) and the reference that the
+   // array owned for this pad. The pointerarray does not release, so without
+   // the second drop every removed pad leaked.
+   //
    [old autorelease];
+   [old release];
 }
 
 
