@@ -63,7 +63,10 @@
                 guidUTF8String:(char *) guid
 {
    _osIndex        = osIndex;
-   _guidUTF8String = MulleObjC_strdup( guid ? guid : "0300000000000000");
+   // instance owned memory, not MulleObjC_strdup, whose result is autoreleased
+   // and must not be freed in -dealloc
+   _guidUTF8String = MulleObjCInstanceDuplicateUTF8String( self,
+                                             guid ? guid : "0300000000000000");
    return( self);
 }
 
@@ -141,13 +144,15 @@ static int   check( char *msg, NSUInteger have, NSUInteger expect)
 
 int   main( void)
 {
-   UIApplication   *app;
-   TestGamepad     *p1;
-   TestGamepad     *p2;
-   TestGamepad     *p1_again;
-   int             fails;
+   UIApplication      *app;
+   TestGamepad        *p1;
+   TestGamepad        *p2;
+   TestGamepad        *p1_again;
+   NSAutoreleasePool  *pool;
+   int                fails;
 
    fails = 0;
+   pool  = [NSAutoreleasePool new];
 
    app = [UIApplication new];
    if( ! app)
@@ -219,9 +224,13 @@ int   main( void)
    [app _removeGamepad:p1];
    fails += check( "remove unknown, count", [app numberOfGamepads], 2);
 
+   [p1 release];
+
    // repeated plug/unplug cycles must not grow the array
    [app _removeGamepad:p1_again];
    [app _removeGamepad:p2];
+   [p1_again release];
+   [p2 release];
    fails += check( "all removed, count", [app numberOfGamepads], 0);
    fails += check( "all removed, slots", [app numberOfGamepadSlots], 2);
 
@@ -243,5 +252,6 @@ int   main( void)
    fails += check( "cycles, count", [app numberOfGamepads], 0);
 
    [app release];
+   [pool release];
    return( fails ? 1 : 0);
 }
